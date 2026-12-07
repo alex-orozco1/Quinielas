@@ -1419,8 +1419,9 @@
   #quiniela-root .qz-ht-sub{ display:block; font-size:11px; font-weight:500; color:var(--ink-soft); white-space:nowrap; }
   #quiniela-root .qz-next{ border-color:var(--gold); background:#FFF9EC; }
   #quiniela-root .qz-next .qz-wz-actions{ margin-top:6px; }
-  #quiniela-root .qz-lg-remind{ border-color:var(--gold); background:#FFF9EC; }
-  #quiniela-root .qz-lg-remind .qz-wz-actions{ margin-top:6px; }
+  #quiniela-root .qz-lg-remind{ margin:0 0 12px; padding:6px 2px; font-size:14px; line-height:1.4; color:var(--ink-soft); border-bottom:1px solid var(--line); }
+  #quiniela-root .qz-lg-remind .qz-lg-remind-actions{ white-space:nowrap; }
+  #quiniela-root .qz-lg-remind .qz-linkbtn{ min-height:44px; padding:6px 4px; }
   #quiniela-root .lg-explain{ margin:8px 0 12px; }
   #quiniela-root .lg-explain p{ margin:0; }
   #quiniela-root .qz-rules-grid{ display:grid; grid-template-columns:minmax(0, 1fr); gap:0 20px; }
@@ -10430,14 +10431,29 @@
     if(meta.liguillaLock || lgConfigRules()) return false;
     return (meta.rounds || []).some(r => r && r.published !== false && !isLg(r) && Number(r.number) >= LG_REMINDER_FROM_ROUND);
   }
+  // «Ahora no»: se recuerda en ESTE navegador por quiniela y por torneo
+  // (tournamentEpoch cambia al empezar uno nuevo), así que en el torneo
+  // siguiente vuelve a aparecer. Es sólo orientación: las reglas se siguen
+  // configurando desde Admin → Tus reglas, y el servidor sigue exigiéndolas
+  // antes de publicar la liguilla.
+  function lgReminderDismissKey(){
+    const epoch = meta && Number.isSafeInteger(meta.tournamentEpoch) ? meta.tournamentEpoch : 0;
+    return "qracks_lg_reminder_dismissed_" + (SLUG || "root") + "_" + epoch;
+  }
+  function lgReminderDismissed(){
+    try{ return window.localStorage.getItem(lgReminderDismissKey()) === "1"; }
+    catch(e){ return false; } // sin almacenamiento se sigue mostrando: el descarte no se puede recordar
+  }
+  function dismissLgReminder(){
+    try{ window.localStorage.setItem(lgReminderDismissKey(), "1"); }catch(e){}
+  }
   function liguillaReminderHtml(){
-    if(!liguillaReminderDue()) return "";
+    if(!liguillaReminderDue() || lgReminderDismissed()) return "";
     return `
-      <section class="card qz-lg-remind" aria-labelledby="qz-lg-remind-t">
-        <div class="eyebrow">Liguilla</div>
-        <p class="qz-tight" id="qz-lg-remind-t">La liguilla se acerca. Configura cómo se ganarán los puntos antes de publicar su primera jornada.</p>
-        <div class="qz-wz-actions"><button class="btn btn-gold btn-sm" data-lg-remind>Configurar liguilla</button></div>
-      </section>`;
+      <p class="qz-lg-remind" role="note" id="qz-lg-remind">
+        <span id="qz-lg-remind-t">🏆 La liguilla se acerca: configura cómo se ganarán sus puntos antes de publicar su primera jornada.</span>
+        <span class="qz-lg-remind-actions"><button class="qz-linkbtn" data-lg-remind>Configurar liguilla</button><span aria-hidden="true"> · </span><button class="qz-linkbtn" data-lg-remind-later>Ahora no</button></span>
+      </p>`;
   }
   function wireLiguillaReminder(container){
     container.querySelectorAll("[data-lg-remind]").forEach(b => b.addEventListener("click", async () => {
@@ -10445,6 +10461,12 @@
       adminSubTab = "reglas";
       renderAdminReglas._scrollToLg = true;
       await render();
+    }));
+    container.querySelectorAll("[data-lg-remind-later]").forEach(b => b.addEventListener("click", () => {
+      dismissLgReminder();
+      const line = b.closest(".qz-lg-remind");
+      if(line) line.remove();
+      toast("Listo, no te lo recordamos en este torneo. Puedes configurar la liguilla cuando quieras en Admin → Tus reglas.", 6000);
     }));
   }
 

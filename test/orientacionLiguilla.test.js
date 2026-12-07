@@ -19,25 +19,40 @@ function fn(signature) {
 }
 const LG = require("../liguillaScoring.js");
 
-function reminder({ isAdmin = true, league, rounds, liguilla, lock, lgModule = LG } = {}) {
-  const meta = { settings: { ...(league !== undefined ? { sportsdbLeagueId: league } : {}), ...(liguilla ? { liguilla } : {}) }, rounds: rounds || [], ...(lock ? { liguillaLock: lock } : {}) };
+// Un localStorage de prueba (el del navegador). `broken`: el almacenamiento
+// lanza error (modo privado, bloqueado).
+function fakeStorage(broken) {
+  const data = new Map();
+  return {
+    getItem: (k) => { if (broken) throw new Error("blocked"); return data.has(k) ? data.get(k) : null; },
+    setItem: (k, v) => { if (broken) throw new Error("blocked"); data.set(k, String(v)); },
+    data,
+  };
+}
+function reminder({ isAdmin = true, league, rounds, liguilla, lock, lgModule = LG, slug = "liga-amigos", epoch, storage = fakeStorage(), dismiss = false } = {}) {
+  const meta = { settings: { ...(league !== undefined ? { sportsdbLeagueId: league } : {}), ...(liguilla ? { liguilla } : {}) }, rounds: rounds || [], ...(lock ? { liguillaLock: lock } : {}), ...(epoch !== undefined ? { tournamentEpoch: epoch } : {}) };
   const src = [
     html.match(/  const LIGA_MX_LEAGUE_ID = "4350";/)[0],
     html.match(/  const LG_REMINDER_FROM_ROUND = 15;/)[0],
     fn("function lgConfigRules()"),
     fn("function liguillaReminderDue()"),
+    fn("function lgReminderDismissKey()"),
+    fn("function lgReminderDismissed()"),
+    fn("function dismissLgReminder()"),
     fn("function liguillaReminderHtml()"),
   ].join("\n");
-  return new Function("LG", "meta", "currentUser", "isLg", `${src}\nreturn { due: liguillaReminderDue(), html: liguillaReminderHtml() };`)(
-    lgModule, meta, { isAdmin }, (r) => !!(r && r.stage === "liguilla"));
+  return new Function("LG", "meta", "currentUser", "isLg", "SLUG", "window", `${src}\nif (${dismiss}) dismissLgReminder();\nreturn { due: liguillaReminderDue(), html: liguillaReminderHtml(), key: lgReminderDismissKey() };`)(
+    lgModule, meta, { isAdmin }, (r) => !!(r && r.stage === "liguilla"), slug, { localStorage: storage });
 }
 const R = (number, extra) => ({ id: "r" + number, number, published: true, ...extra });
 
 test("recordatorio: Liga MX guardada, jornada publicada 15 y sin reglas → aparece; 14 → no", () => {
   const at15 = reminder({ league: "4350", rounds: [R(14), R(15)] });
   assert.equal(at15.due, true);
-  assert.match(at15.html, /La liguilla se acerca\. Configura cómo se ganarán los puntos antes de publicar su primera jornada\./);
+  assert.match(at15.html, /La liguilla se acerca: configura cómo se ganarán sus puntos antes de publicar su primera jornada\./);
   assert.match(at15.html, /data-lg-remind>Configurar liguilla</);
+  assert.match(at15.html, /data-lg-remind-later>Ahora no</);
+  assert.ok(!/class="card/.test(at15.html) && !/btn-gold/.test(at15.html), "una línea discreta, no una tarjeta con botón dorado");
   assert.equal(reminder({ league: "4350", rounds: [R(13), R(14)] }).due, false, "J14");
   assert.equal(reminder({ league: 4350, rounds: [R(17)] }).due, true, "id guardado como número");
 });
@@ -105,4 +120,30 @@ test("«Cancelar» de liguilla: vuelve a lo guardado vigente, sin guardar, publi
   assert.doesNotMatch(cancel.slice(0, cancel.indexOf("}else{")), /await repaint\(\)/, "no repinta toda la pantalla");
   assert.doesNotMatch(cancel, /saveProtected\(|setMeta|liguillaLock\s*=|publish|_lgReturn\s*=/, "no escribe nada ni publica (sólo vuelve a conectar la tarjeta)");
   assert.match(cancel, /La liguilla sigue sin configurar\./);
+});
+
+test("recordatorio: «Ahora no» lo oculta en ESTA quiniela y ESTE torneo, en este navegador; vuelve en el torneo siguiente o en otra quiniela", () => {
+  const storage = fakeStorage();
+  const base = { league: "4350", rounds: [R(15)], storage };
+  const off = reminder({ ...base, epoch: 2, dismiss: true });
+  assert.equal(off.due, true, "las condiciones siguen cumpliéndose");
+  assert.equal(off.html, "", "descartado: no se pinta");
+  assert.equal(off.key, "qracks_lg_reminder_dismissed_liga-amigos_2");
+  assert.equal(reminder({ ...base, epoch: 2 }).html, "", "sigue oculto al volver (mismo torneo)");
+  assert.notEqual(reminder({ ...base, epoch: 3 }).html, "", "torneo nuevo: vuelve");
+  assert.notEqual(reminder({ ...base, epoch: 2, slug: "otra-quiniela" }).html, "", "otra quiniela: vuelve");
+  assert.equal(reminder({ ...base, dismiss: true }).key, "qracks_lg_reminder_dismissed_liga-amigos_0", "sin época guardada: torneo 0");
+});
+
+test("recordatorio: sin almacenamiento disponible no se rompe y se sigue mostrando", () => {
+  const r = reminder({ league: "4350", rounds: [R(15)], storage: fakeStorage(true), dismiss: true });
+  assert.notEqual(r.html, "");
+});
+
+test("recordatorio: «Ahora no» no toca reglas ni el servidor; el acceso desde Tus reglas sigue igual", () => {
+  const wire = fn("function wireLiguillaReminder(container)");
+  const later = wire.slice(wire.indexOf("[data-lg-remind-later]"));
+  assert.ok(later.includes("dismissLgReminder();"));
+  assert.ok(!/save|api|fetch|liguilla\s*=/.test(later.replace(/Admin → Tus reglas/, "")), "sólo recuerda el descarte en el navegador");
+  assert.ok(html.includes("function reglasLiguillaCardHtml(st, unlocked, noPasswordYet)"), "la tarjeta de Tus reglas sigue");
 });
