@@ -24,11 +24,16 @@ Los PR conservan la evidencia de cada entrega. Las herramientas de migración D4
 
 | PR | Alcance | Estado |
 |---|---|---|
-| [#46](https://github.com/alex-orozco1/Quinielas/pull/46) | Orientación durante las primeras cuatro jornadas gestionadas de cada torneo, menú ancho, ayuda de puntos, Cancelar y recordatorio de liguilla | Reactivado el 1-dic: resolver conflictos con main y revalidar la integración. La evidencia anterior sobre `d5d3c67` no certifica por sí sola una versión combinada nueva. |
+| [#46](https://github.com/alex-orozco1/Quinielas/pull/46) | Orientación durante las primeras cuatro jornadas gestionadas de cada torneo, menú ancho, ayuda de puntos, Cancelar y recordatorio de liguilla | Abierto, sin fusionar ni publicar. `main` (`9982f6d`) ya se integró **dentro de la rama** (merge de main hacia la rama, `f9be7d2`), conservando #47 y #48; eso no es fusionar el PR. La evidencia sobre `d5d3c67` no certifica por sí sola la versión combinada: la revisión vale para el SHA revisado. |
 | [#36](https://github.com/alex-orozco1/Quinielas/pull/36) | Índice, arquitectura, flujos, desarrollo y operación | Esta actualización reconcilia la documentación de octubre con main actual. Sólo documentación; no cambia código, permisos, configuración ni datos. |
 | [#49](https://github.com/alex-orozco1/Quinielas/pull/49) | Reinicio de torneo y eliminación de pronósticos | En espera por decisión del dueño hasta el cierre de Liga MX. No se incorpora a #46 ni #36. Requiere además un respaldo real recuperable y autorización antes de producción. |
 
-Merge a main puede disparar el despliegue automático. Preparar y probar un cambio no implica que ya esté publicado. Resolver el orden concreto de integración de las ramas activas antes de liberar.
+Dos operaciones distintas:
+
+- **Integrar main en una rama** (merge de `main` hacia la rama del PR): actualiza la rama para revisarla contra el código vigente. No cambia `main` ni publica nada.
+- **Fusionar el PR** (merge de la rama hacia `main`): cambia `main` y puede disparar el despliegue automático en Render, es decir, publicar.
+
+Preparar y probar un cambio no implica que ya esté publicado. Resolver el orden concreto de integración de las ramas activas antes de liberar.
 
 ## Entornos y límites de evidencia
 

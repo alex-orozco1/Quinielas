@@ -22,6 +22,7 @@ Base: `main` en `9982f6d`, contrastada el 1-dic-2026. En este mapa, **main signi
 ## Cambios documentales de esta entrega
 
 - Conservar la portada actual, marca, imágenes y atribución de IA del README; añadir el acceso a este índice.
+- Conservar la presentación de `QRACKS_README.md` (logo, secciones y tono) y actualizar sus afirmaciones al main vigente, con enlaces a las secciones que ahora viven en `docs/`.
 - Sustituir la arquitectura de julio por el almacén JSONB real, los módulos actuales y sus controles.
 - Documentar como integrados el onboarding #30/#31, los borradores #37, los cierres #38 y la liguilla #39/#47/#48.
 - Separar la regular, cuyas sugerencias salen del marcador reglamentario, de la liguilla, que incluye prórroga y excluye tanda.

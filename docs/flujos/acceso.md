@@ -86,7 +86,9 @@ Con cualquier otra credencial la escritura se rechaza.
 
   `create-quiniela`, `self-register`, `picks-batch`, `submit-bet-answer` y `/api/kv` no usan ese middleware general; las comprobaciones de credenciales conservan sus propios límites. La corrección de reglas de liguilla también tiene su límite de ritmo.
 - **Hacer o quitar admin** exige nivel dueño o plataforma; si no, `403 owner_password_required`. En quinielas sin contraseña basta un admin.
-- **El nombre de la quiniela, la cuota y los puntos** exigen la contraseña o nivel plataforma en el servidor. Una escritura con PIN de admin conserva las reglas protegidas previas y comunica `ruleFieldsKept` cuando corresponde. La antigua limitación descrita en #33 no describe este `main`.
+- **El nombre de la quiniela, la cuota y los puntos** los protege el servidor cuando la quiniela tiene creador guardado (`creatorId`) **o** contraseña de administrador: sólo la contraseña o el nivel plataforma los cambian. Una escritura con PIN de admin conserva los valores previos y responde `ruleFieldsKept: true` (`mergeProtectedMetaFields` en `server.js`).
+  - **Excepción vigente: quinielas antiguas sin creador ni contraseña.** Las creadas antes del onboarding B que todavía no tienen contraseña de administrador no tienen esa protección: un admin con su PIN puede cambiar nombre, cuota y puntos por la API y la respuesta trae `ruleFieldsKept: false`. Está registrado como pendiente en `test/adminPasswordOnPublish.integration.test.js` (`BACKLOG`, marcado `todo`), para una corrección separada que no infiera creador. Se cierra en cuanto el organizador pone una contraseña de administrador.
+  - Este documento sólo describe el comportamiento; no cambia permisos.
 
 ## 7. Contraseña al publicar, ya integrada (#30 y #31)
 

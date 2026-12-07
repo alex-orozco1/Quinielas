@@ -52,7 +52,7 @@ Para cada participante:
   - desde la jornada indicada, resta `pointsPerRound` por jornada a quien no pagó;
   - lo ya resuelto queda congelado en `participant.penalizedRounds`, para que reabrir, editar o borrar una jornada no lo cambie.
 
-El nombre, la cuota y los puntos por acierto están protegidos en el servidor; ver [acceso.md](acceso.md) §6.
+El nombre, la cuota y los puntos por acierto están protegidos en el servidor cuando la quiniela tiene creador o contraseña de administrador; las quinielas antiguas sin ninguno de los dos son la excepción vigente. Ver [acceso.md](acceso.md) §6.
 
 ## 5. Tabla e historial
 
