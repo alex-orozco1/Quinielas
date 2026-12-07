@@ -63,7 +63,7 @@ Details: [matchdays and tournaments](docs/flujos/jornadas.md), [predictions and 
 - Review all pools from a private platform dashboard
 - Inspect pool status and activity
 - Manage pool information
-- Track payment and exemption status
+- Review plans, entitlements (Free, Plus, special grants) and Stripe payments
 - Configure global operating settings, including plan prices and limits
 
 Details: [payments](docs/flujos/pagos.md) and [operations](docs/OPERATIONS.md).
