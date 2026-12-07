@@ -176,7 +176,8 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 function publish(doc, id) { const d = clone(doc); d.rounds.find((r) => r.id === id).published = true; return d; }
 const apply = (oldValue, merged, scopeId = "scope-1") => {
   const m = clone(merged);
-  const out = R.applyLiguillaWrite({ oldValue, merged: m, scopeId, nowIso: NOW });
+  // Como el servidor: las reglas que trae la escritura son las que veía quien guarda.
+  const out = R.applyLiguillaWrite({ oldValue, merged: m, seenRules: m.settings && "liguilla" in m.settings ? clone(m.settings.liguilla) : undefined, scopeId, nowIso: NOW });
   return { out, merged: m };
 };
 
@@ -509,4 +510,21 @@ test("QA ronda 2 · recrear una liguilla publicada (abierta) no saca partidos ni
   const out = apply(b2, otra, "scope-2");
   assert.equal(out.out.ok, true);
   assert.deepEqual(out.merged.rounds.find((x) => x.id === "r18").scoring, RULES_BOTH, "conserva las reglas con que se publicó");
+});
+
+test("D1 · la primera publicación de liguilla exige las reglas que veía quien publica: sin ellas o distintas, 409 con las vigentes; un borrador y una publicación posterior no", () => {
+  const RULES1 = { capture: "result", resultPoints: 2, exactBonus: 0 };
+  const base = { settings: { sportsdbLeagueId: "4350", liguilla: { ...RULES1 } }, rounds: [{ id: "q1", number: 18, stage: "liguilla", phase: { round: "quarter", leg: "ida", source: "admin" }, matches: [{ id: "x1", teamA: "A", teamB: "B" }], deadline: "2026-12-30T00:00:00Z", published: false, results: {} }] };
+  const run = (merged, seenRules, oldValue = base) => R.applyLiguillaWrite({ oldValue, merged: clone(merged), seenRules, scopeId: "s", nowIso: NOW });
+  const pub = publish(base, "q1");
+  for (const [name, seen] of [["sin reglas", undefined], ["otras", { resultPoints: 3, exactBonus: 0 }], ["null", null]]) {
+    const r = run(pub, seen);
+    assert.deepEqual([r.ok, r.status, r.error, r.current], [false, 409, "liguilla_rules_changed", RULES1], name);
+  }
+  assert.equal(run(pub, { resultPoints: 2, exactBonus: 0 }).ok, true, "las vigentes (forma corta): sí");
+  assert.equal(run(base, undefined).ok, true, "un borrador sin publicar no lo exige");
+  const locked = { ...base, liguillaLocks: [{ scopeId: "s", rules: { ...RULES1 }, lockedAt: NOW, roundId: "q1", roundNumber: 18 }] };
+  const more = clone(locked);
+  more.rounds.push({ ...clone(base.rounds[0]), id: "q2", number: 19 });
+  assert.equal(run(publish(more, "q2"), undefined, more).ok, true, "una publicación posterior (con candado) no lo exige");
 });

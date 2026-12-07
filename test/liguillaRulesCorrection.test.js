@@ -50,7 +50,7 @@ test("corrección compatible: candado, configuración, copias de las jornadas de
   assert.deepEqual(v.rounds.find((r) => r.id === "qx").scoring, SCORE, "fuera del torneo en curso no se toca");
   assert.deepEqual(v.liguillaPublished.q1.scoring, NEW);
   assert.deepEqual(v.liguillaPublished.old.scoring, { capture: "result", resultPoints: 3, exactBonus: 0 });
-  assert.deepEqual(out.entry, { at: NOW, scopeId: "t1", by: { participantId: "p1", via: "admin_password" }, from: SCORE, to: NEW, rounds: ["q1", "q2"] });
+  assert.deepEqual(out.entry, { kind: "correct", at: NOW, scopeId: "t1", by: { participantId: "p1", via: "admin_password" }, from: SCORE, to: NEW, rounds: ["q1", "q2"] });
   assert.deepEqual(v.liguillaRulesHistory, [out.entry]);
 });
 
@@ -166,4 +166,22 @@ test("al publicar una jornada de liguilla, el servidor registra el torneo; un re
   m2.liguillaPublished = { q9: { scopeId: "otro" } };
   LR.applyLiguillaWrite({ oldValue: merged, merged: m2, scopeId: "t2", nowIso: NOW });
   assert.equal(m2.liguillaPublished.q9.scopeId, "t1", "ni el cliente ni un ciclo nuevo lo cambian");
+});
+
+test("configurar antes del candado: cualquier admin; contra las reglas que veía; registro con quién y con qué acceso", () => {
+  const base = { settings: { sportsdbLeagueId: "4350" }, rounds: [], participants: [] };
+  const ok = LR.configureLiguillaRules({ value: base, scopeId: "t1", expected: null, next: { resultPoints: 2, exactBonus: 1 }, actor: { participantId: "p2", via: "admin_pin" }, nowIso: NOW });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.value.settings.liguilla, { capture: "score", resultPoints: 2, exactBonus: 1 });
+  assert.deepEqual(ok.entry, { kind: "configure", at: NOW, scopeId: "t1", by: { participantId: "p2", via: "admin_pin" }, from: null, to: { capture: "score", resultPoints: 2, exactBonus: 1 }, rounds: [] });
+  assert.equal(base.settings.liguilla, undefined, "no muta la fila de entrada");
+  const after = ok.value;
+  const stale = LR.configureLiguillaRules({ value: after, scopeId: "t1", expected: null, next: { resultPoints: 3, exactBonus: 0 }, actor: { via: "admin_session" }, nowIso: NOW });
+  assert.deepEqual([stale.ok, stale.status, stale.error, stale.current], [false, 409, "liguilla_rules_changed", { capture: "score", resultPoints: 2, exactBonus: 1 }]);
+  const same = LR.configureLiguillaRules({ value: after, scopeId: "t1", expected: { resultPoints: 2, exactBonus: 1 }, next: { resultPoints: 2, exactBonus: 1 }, nowIso: NOW });
+  assert.deepEqual([same.status, same.error], [400, "liguilla_rules_unchanged"]);
+  const premier = LR.configureLiguillaRules({ value: { settings: { sportsdbLeagueId: "4328" } }, scopeId: "t1", expected: null, next: { resultPoints: 1, exactBonus: 0 }, nowIso: NOW });
+  assert.deepEqual([premier.status, premier.error], [409, "liguilla_not_available"]);
+  const locked = LR.configureLiguillaRules({ value: { ...after, liguillaLocks: [{ scopeId: "t1", rules: { capture: "score", resultPoints: 2, exactBonus: 1 }, lockedAt: "x" }] }, scopeId: "t1", expected: { resultPoints: 2, exactBonus: 1 }, next: { resultPoints: 4, exactBonus: 1 }, nowIso: NOW });
+  assert.deepEqual([locked.status, locked.error], [409, "liguilla_rules_locked"], "fijada: eso es corregir, no configurar");
 });

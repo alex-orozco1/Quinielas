@@ -6,7 +6,7 @@
 //     node --test test/liguillaLigaMx.integration.test.js
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { itest, setup, teardown, dbQuery, call, kvPath, quiniela } = require("./helpers/realServer");
+const { itest, setup, teardown, dbQuery, call, kvPath, quiniela, setLiguillaRules } = require("./helpers/realServer");
 
 const read = async (q) => (await call("GET", kvPath(q.slug), { headers: { "X-Qracks-Auth": q.owner } })).body.value;
 const write = (q, value, headers) => call("POST", kvPath(q.slug), { headers: headers || { "X-Qracks-Auth": q.owner }, body: { value } });
@@ -32,10 +32,8 @@ test.describe("HOTFIX · liguilla sólo en Liga MX (servidor real)", () => {
     itest(`${name}: la API rechaza reglas, jornadas, publicación y corrección de liguilla; la fase regular sigue`, async () => {
       const q = await quiniela("lmx-" + (league || "none"), league ? { league } : {});
       const antes = JSON.stringify(await stored(q));
+      assert.deepEqual(errOf(await setLiguillaRules(q, RULES)), [409, "liguilla_not_available"], "reglas");
       let v = await read(q);
-      v.settings.liguilla = { ...RULES };
-      assert.deepEqual(errOf(await write(q, v)), [409, "liguilla_not_available"], "reglas");
-      v = await read(q);
       v.rounds = [lg("q1", 18)];
       assert.deepEqual(errOf(await write(q, v)), [409, "liguilla_not_available"], "borrador de liguilla");
       v = await read(q);
@@ -47,6 +45,7 @@ test.describe("HOTFIX · liguilla sólo en Liga MX (servidor real)", () => {
       // Jornadas regulares: igual que siempre.
       v = await read(q);
       v.rounds = [regular("r1", 1)];
+      v.settings.liguilla = { ...RULES };       // un guardado general no escribe reglas de liguilla
       const ok = await write(q, v);
       assert.equal(ok.status, 200, JSON.stringify(ok.body));
       const st = await stored(q);
@@ -58,8 +57,8 @@ test.describe("HOTFIX · liguilla sólo en Liga MX (servidor real)", () => {
 
   itest("Liga MX conserva todo: reglas, publicar, candado y corrección del propietario", async () => {
     const q = await quiniela("lmx-ok", { league: LMX });
+    assert.equal((await setLiguillaRules(q, RULES)).status, 200);
     let v = await read(q);
-    v.settings.liguilla = { ...RULES };
     v.rounds = [lg("q1", 18)];
     assert.equal((await write(q, v)).status, 200);
     v = await read(q);
@@ -72,26 +71,25 @@ test.describe("HOTFIX · liguilla sólo en Liga MX (servidor real)", () => {
     assert.equal((await stored(q)).rounds[0].scoring.resultPoints, 3);
   });
 
-  itest("sin competencia → Liga MX (primera vez): después sí hay liguilla; en el mismo guardado no", async () => {
+  itest("sin competencia → Liga MX (primera vez): antes de guardarla no hay reglas de liguilla; después sí", async () => {
     const q = await quiniela("lmx-first");
+    assert.deepEqual(errOf(await setLiguillaRules(q, RULES)), [409, "liguilla_not_available"]);
     let v = await read(q);
     v.settings.sportsdbLeagueId = LMX;
-    v.settings.liguilla = { ...RULES };
-    assert.deepEqual(errOf(await write(q, v)), [409, "liguilla_not_available"]);
-    v = await read(q);
-    v.settings.sportsdbLeagueId = LMX;
+    v.settings.liguilla = { ...RULES };          // en el mismo guardado: no se escriben
     const set = await write(q, v);
     assert.equal(set.status, 200, JSON.stringify(set.body));
+    assert.equal((await stored(q)).settings.liguilla, undefined);
+    assert.equal((await setLiguillaRules(q, RULES)).status, 200);
     v = await read(q);
-    v.settings.liguilla = { ...RULES };
     v.rounds = [lg("q1", 18)];
     assert.equal((await write(q, v)).status, 200);
   });
 
   itest("cambio de competencia con liguilla en curso: Liga MX → Premier y → sin competencia, bloqueados; nada se pierde", async () => {
     const q = await quiniela("lmx-change", { league: LMX });
+    assert.equal((await setLiguillaRules(q, RULES)).status, 200);
     let v = await read(q);
-    v.settings.liguilla = { ...RULES };
     v.rounds = [lg("q1", 18)];
     assert.equal((await write(q, v)).status, 200);
     const antes = JSON.stringify(await stored(q));
@@ -135,7 +133,8 @@ test.describe("HOTFIX · liguilla sólo en Liga MX (servidor real)", () => {
     assert.deepEqual(errOf(await write(q, v)), [409, "liguilla_not_available"]);
     v = await read(q);
     v.settings.liguilla = { capture: "score", resultPoints: 4, exactBonus: 1 };
-    assert.deepEqual(errOf(await write(q, v)), [409, "liguilla_not_available"]);
+    assert.equal((await write(q, v)).status, 200, "un guardado general no escribe reglas");
+    assert.deepEqual((await stored(q)).settings.liguilla, RULES);
     assert.deepEqual(errOf(await correct(q, { resultPoints: 2, exactBonus: 1 })), [409, "liguilla_not_available"]);
     v = await read(q);
     v.settings.sportsdbLeagueId = LMX;

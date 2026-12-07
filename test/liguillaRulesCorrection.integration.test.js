@@ -6,7 +6,7 @@
 //     node --test test/liguillaRulesCorrection.integration.test.js
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { itest, setup, teardown, dbQuery, call, kvPath, quiniela: quinielaBase, Browser, freshIp } = require("./helpers/realServer");
+const { itest, setup, teardown, dbQuery, call, kvPath, quiniela: quinielaBase, Browser, freshIp, setLiguillaRules } = require("./helpers/realServer");
 // La liguilla es sólo de Liga MX: estas quinielas guardan esa competencia.
 const quiniela = (tag) => quinielaBase(tag, { league: "4350" });
 const L = require("../liguillaScoring");
@@ -45,8 +45,9 @@ async function cerrar(q, ids) {
 // resultados y «semi» en borrador. Beto pronosticó todo.
 async function escenario(tag, { results = true } = {}) {
   const q = await quiniela(tag);
+  // Las reglas se guardan por su ruta (queda su registro de configuración).
+  assert.equal((await setLiguillaRules(q, RULES)).status, 200);
   let v = await read(q);
-  v.settings.liguilla = { ...RULES };
   v.rounds = [
     { id: "r1", number: 1, deadline: enHoras(24), results: {}, resultsPublished: false, published: true, matches: [{ id: "m1", teamA: "León", teamB: "Santos" }] },
     lgRound("ida", 18), lgRound("vta", 19), lgRound("semi", 20),
@@ -111,9 +112,10 @@ test.describe("HOTFIX · corregir la puntuación de liguilla", () => {
     assert.deepEqual(st.liguillaLocks[0].rules, NEW);
     assert.deepEqual(st.settings.liguilla, NEW);
     assert.deepEqual(st.liguillaPublished.ida.scoring, NEW);
-    assert.equal(st.liguillaRulesHistory.length, 1);
-    const h = st.liguillaRulesHistory[0];
-    assert.deepEqual([h.from, h.to, h.by, h.rounds.sort()], [RULES, NEW, { participantId: q.ana.id, via: "admin_password" }, ["ida", "vta"]]);
+    assert.equal(st.liguillaRulesHistory.length, 2, "la configuración previa y esta corrección");
+    assert.equal(st.liguillaRulesHistory[0].kind, "configure");
+    const h = st.liguillaRulesHistory[1];
+    assert.deepEqual([h.kind, h.from, h.to, h.by, h.rounds.sort()], ["correct", RULES, NEW, { participantId: q.ana.id, via: "admin_password" }, ["ida", "vta"]]);
     assert.ok(Date.parse(h.at) > Date.now() - 60e3);
     assert.notEqual(st.roundsRevision, rev0, "las pestañas abiertas se enteran (rounds_conflict)");
     assert.deepEqual(await intocable(q), antes, "pronósticos, resultados, fase regular, preguntas y penalización intactos");
@@ -128,25 +130,21 @@ test.describe("HOTFIX · corregir la puntuación de liguilla", () => {
     assert.deepEqual((await stored(q)).rounds.find((x) => x.id === "semi").scoring, NEW);
   });
 
-  itest("permisos: sin contraseña, PIN de participante, PIN del admin, co-admin, sesión y contraseña equivocada → 403 y nada cambia", async () => {
+  itest("permisos: sin credencial, PIN de participante y contraseñas equivocadas → 403 y nada cambia; la quiniela que no existe, 404", async () => {
     const q = await escenario("perm", { results: false });
-    const v = await read(q);
-    v.participants.find((p) => p.id === q.beto.id).isAdmin = true;   // Beto co-admin
-    assert.equal((await write(q, v)).status, 200);
     const antes = JSON.stringify(await stored(q));
     const body = { expected: EXP, rules: { resultPoints: 2, exactBonus: 1 } };
     const intentos = [
       ["sin cabecera", {}, {}],
-      ["PIN del co-admin", { "X-Qracks-Auth": q.beto.pin, "X-Qracks-Participant": q.beto.id }, {}],
-      ["PIN de la creadora", { "X-Qracks-Auth": q.ana.pin, "X-Qracks-Participant": q.ana.id }, {}],
-      ["sólo la cookie de sesión de la creadora", {}, { cookie: q.anaPhone.cookie }],
-      ["sólo la cookie del co-admin", {}, { cookie: q.betoPhone.cookie }],
+      ["PIN del participante (no admin)", { "X-Qracks-Auth": q.beto.pin, "X-Qracks-Participant": q.beto.id }, {}],
+      ["sólo la cookie del participante", {}, { cookie: q.betoPhone.cookie }],
+      ["PIN de la creadora sin decir de quién es", { "X-Qracks-Auth": q.ana.pin }, {}],
       ["contraseña equivocada", { "X-Qracks-Auth": "no-es-" + q.owner }, {}],
-      ["contraseña de plataforma", { "X-Qracks-Platform-Auth": "solo-local-prueba" }, {}],
+      ["contraseña de plataforma equivocada", { "X-Qracks-Platform-Auth": "no-es-la-de-plataforma" }, {}],
     ];
     for (const [name, headers, extra] of intentos) {
       const r = await correct(q, headers, body, extra);
-      assert.deepEqual([r.status, r.body.error], [403, "wrong_admin_password"], name + ": " + JSON.stringify(r.body));
+      assert.deepEqual([r.status, r.body.error], [403, "liguilla_admin_required"], name + ": " + JSON.stringify(r.body));
     }
     assert.equal(JSON.stringify(await stored(q)), antes, "la fila no cambió en ningún intento");
     const no = await call("POST", `/api/quinielas/no-existe-${Date.now()}/liguilla/rules`, { headers: { "X-Qracks-Auth": q.owner }, body });
@@ -173,9 +171,11 @@ test.describe("HOTFIX · corregir la puntuación de liguilla", () => {
       assert.deepEqual([r.status, r.body.error], [status, error], JSON.stringify(body));
     }
     assert.equal(JSON.stringify(await stored(q)), antes);
+    // Sin candado la ruta configura: las reglas que el admin veía tienen que
+    // ser las guardadas (aquí, ninguna).
     const sin = await quiniela("sincandado");
     const r = await correct(sin, { "X-Qracks-Auth": sin.owner }, { expected: EXP, rules: { resultPoints: 2, exactBonus: 1 } });
-    assert.deepEqual([r.status, r.body.error], [409, "liguilla_not_locked"]);
+    assert.deepEqual([r.status, r.body.error, r.body.current], [409, "liguilla_rules_changed", null]);
   });
 
   itest("concurrencia: dos correcciones a la vez con las mismas reglas esperadas → una gana, la otra 409 y ve las vigentes", async () => {
@@ -192,7 +192,7 @@ test.describe("HOTFIX · corregir la puntuación de liguilla", () => {
     assert.deepEqual(lost.body.current, won.body.rules);
     const st = await stored(q);
     assert.deepEqual(st.liguillaLocks[0].rules, won.body.rules);
-    assert.equal(st.liguillaRulesHistory.length, 1);
+    assert.equal(st.liguillaRulesHistory.filter((h) => h.kind === "correct").length, 1, "una sola corrección registrada");
   });
 
   itest("API directa: un guardado normal no escribe historial ni copias de reglas; una pestaña atrasada sigue guardando", async () => {
@@ -210,14 +210,15 @@ test.describe("HOTFIX · corregir la puntuación de liguilla", () => {
     const w = await write(q, v);
     assert.equal(w.status, 200, JSON.stringify(w.body));
     let st = await stored(q);
-    assert.equal(st.liguillaRulesHistory.length, 1);
+    assert.equal(st.liguillaRulesHistory.length, 2, "configuración + corrección, sin tocar");
     assert.deepEqual(st.liguillaLocks[0].rules, NEW);
     assert.deepEqual(st.rounds.find((x) => x.id === "ida").scoring, NEW);
     assert.deepEqual(st.liguillaPublished.ida.scoring, NEW);
-    // Cambiar las reglas por la vía normal sigue bloqueado.
+    // Cambiar las reglas por la vía normal no hace nada: sólo su ruta las cambia.
     const v2 = await read(q);
     v2.settings.liguilla = { capture: "score", resultPoints: 9, exactBonus: 1 };
-    assert.deepEqual([(await write(q, v2)).status], [409]);
+    assert.equal((await write(q, v2)).status, 200);
+    assert.deepEqual((await stored(q)).settings.liguilla, NEW);
     // La pestaña atrasada que guarda el tablero completo recibe rounds_conflict
     // (como siempre) y se refresca. Cuando su guardado ya pasa la revisión del
     // tablero pero aún trae las reglas anteriores, no falla ni las revierte.
@@ -240,14 +241,14 @@ test.describe("HOTFIX · corregir la puntuación de liguilla", () => {
     assert.equal(asBeto.liguillaRulesHistory, undefined, "el participante no recibe la auditoría");
     const anon = (await call("GET", kvPath(q.slug))).body.value;
     assert.equal(anon.liguillaRulesHistory, undefined, "una lectura sin credencial tampoco");
-    assert.equal((await read(q)).liguillaRulesHistory.length, 1, "el propietario sí");
+    assert.equal((await read(q)).liguillaRulesHistory.length, 2, "el propietario sí");
     assert.equal(L.scoreRound(asBeto.rounds.find((r) => r.id === "ida"), (await storedPicks(q, q.beto.id)).ida).total, 2 * 2 + 1);
   });
 
   itest("Technical QA P2: la jornada que fijó el candado en un ciclo nuevo, con un id del ciclo anterior, también se corrige", async () => {
     const q = await quiniela("p2ciclo");
+    assert.equal((await setLiguillaRules(q, RULES)).status, 200);
     let v = await read(q);
-    v.settings.liguilla = { ...RULES };
     v.rounds = [{ id: "r1", number: 1, deadline: enHoras(24), results: {}, resultsPublished: false, published: true, matches: [{ id: "m1", teamA: "León", teamB: "Santos" }] }];
     assert.equal((await write(q, v)).status, 200);
     v = await read(q); v.rounds[0].published = false;
@@ -269,6 +270,6 @@ test.describe("HOTFIX · corregir la puntuación de liguilla", () => {
     const NEW = { capture: "score", resultPoints: 3, exactBonus: 2 };
     assert.ok(L.sameRules(st.rounds[0].scoring, NEW), JSON.stringify(st.rounds[0].scoring));
     assert.ok(L.sameRules(st.liguillaPublished.r1.scoring, NEW));
-    assert.deepEqual(st.liguillaRulesHistory[0].rounds, ["r1"]);
+    assert.deepEqual(st.liguillaRulesHistory.at(-1).rounds, ["r1"]);
   });
 });

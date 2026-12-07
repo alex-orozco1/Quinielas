@@ -46,7 +46,7 @@ El admin las crea en Admin → Tus reglas (`meta.customBets`). Cada una tiene pu
 
 Para cada participante:
 - **Aciertos:** por cada partido de una jornada **con resultados publicados** (`resultsPublished`), si el pronóstico coincide con el resultado, suma `settings.pointsPerCorrectPick` (por defecto 1).
-- **Liguilla de Liga MX (#39, #47, #48):** acertar ganador/empate siempre da los puntos configurados. El exacto es un bono opcional adicional. Con bono se captura el marcador, cuenta la prórroga y se excluye la tanda. Sin bono se captura sólo resultado. Las reglas se copian a cada jornada publicada. El propietario puede corregir puntos con contraseña y confirmación, sin cambiar la modalidad de captura ya fijada; queda auditoría. No se habilita nueva liguilla fuera de Liga MX.
+- **Liguilla de Liga MX (#39, #47, #48):** acertar ganador/empate siempre da los puntos configurados. El exacto es un bono opcional adicional. Con bono se captura el marcador, cuenta la prórroga y se excluye la tanda. Sin bono se captura sólo resultado. Las reglas se copian a cada jornada publicada. Cualquier admin de la quiniela configura las reglas antes de publicar la liguilla y, ya publicada, corrige los puntos (resultado y bono) con su propio acceso y una confirmación que muestra antes y después, sin cambiar la modalidad de captura ya fijada; se recalculan puntos y tabla y queda auditoría ([acceso.md](acceso.md) §8). No se habilita nueva liguilla fuera de Liga MX.
 - **Adicionales:** más los puntos de las adicionales acertadas (`customBetPointsFor`).
 - **Penalización:** menos la penalización por cuota no pagada, si el admin la activó (`meta.paymentPenalty`):
   - desde la jornada indicada, resta `pointsPerRound` por jornada a quien no pagó;

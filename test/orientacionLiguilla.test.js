@@ -94,10 +94,10 @@ test("tarjeta de liguilla: explica que lo sugerido no es regla activa y que hay 
   const card = fn("function reglasLiguillaCardHtml(st, unlocked, noPasswordYet)");
   const src = [fn("function lgConfigRules()"), card].join("\n");
   const render = (settings, unlocked = true, lock = null) => new Function(
-    "LG", "meta", "esc", "pointsWord", "lgRulesSummary", "lgLockedRoundLabel", "fmtWhenTz", "lgExampleHtml", "lgRulesFromForm", "lgRulesStripHtml", "passwordFieldHtml", "renderAdminReglas",
+    "LG", "meta", "esc", "pointsWord", "lgRulesSummary", "lgLockedRoundLabel", "fmtWhenTz", "lgExampleHtml", "lgRulesFromForm", "lgRulesStripHtml", "passwordFieldHtml", "renderAdminReglas", "lgLastChangeHtml",
     `${src}\nreturn reglasLiguillaCardHtml;`)(
     LG, { settings: { pointsPerCorrectPick: 3, ...settings }, ...(lock ? { liguillaLock: lock } : {}) }, (s) => String(s), (n) => (n === 1 ? "punto" : "puntos"),
-    (r) => `${r.resultPoints} pts`, () => "J1", () => "fecha", () => "", () => ({ rules: { resultPoints: 1, exactBonus: 0 } }), () => "", () => "", {})({ resultPts: "1", bonusOn: false, bonusPts: "1" }, unlocked, false);
+    (r) => `${r.resultPoints} pts`, () => "J1", () => "fecha", () => "", () => ({ rules: { resultPoints: 1, exactBonus: 0 } }), () => "", () => "", {}, () => "")({ resultPts: "1", bonusOn: false, bonusPts: "1" }, unlocked, false);
   const fresh = render({});
   assert.match(fresh, /Sin configurar/);
   assert.match(fresh, /Los valores sugeridos todavía no son reglas activas\./);
@@ -108,11 +108,14 @@ test("tarjeta de liguilla: explica que lo sugerido no es regla activa y que hay 
   assert.match(saved, /Configurada/);
   assert.match(saved, /Los cambios que hagas aquí no cuentan hasta que los guardes\./);
   const locked = render({}, true, { rules: { resultPoints: 2, exactBonus: 0 }, lockedAt: "x" });
-  assert.match(locked, /Puntuación fijada · Modificable por el propietario/);
+  assert.match(locked, /Puntuación fijada · La puede corregir un administrador/);
+  assert.match(locked, /cualquier administrador puede corregir los puntos con su propio acceso/);
   assert.match(locked, /id="qz-r-lg-fix">Modificar puntuación<\/button>/,
-    "la orientación conserva la corrección del propietario publicada en #47");
+    "la corrección de #47 sigue, ahora para cualquier administrador");
   assert.doesNotMatch(locked, /qz-r-lg-cancel|qz-r-lg-save/, "con candado no hay nada que guardar ni cancelar");
-  assert.match(render({}, false), /Hay que guardar las reglas antes de publicar la primera jornada de liguilla\./, "también bloqueada con contraseña");
+  const readOnly = render({}, false);
+  assert.match(readOnly, /Las reglas de liguilla las configura un administrador de la quiniela\./, "quien no es admin sólo la ve");
+  assert.doesNotMatch(readOnly, /qz-r-lg-save|qz-r-lg-pw|Contraseña/, "sin formulario ni contraseña");
 });
 
 test("«Cancelar» de liguilla: vuelve a lo guardado vigente, sin guardar, publicar ni tocar el candado", () => {
@@ -120,7 +123,7 @@ test("«Cancelar» de liguilla: vuelve a lo guardado vigente, sin guardar, publi
   const cancel = wire.slice(wire.indexOf('const cancel = document.getElementById("qz-r-lg-cancel");'), wire.indexOf('const save = document.getElementById("qz-r-lg-save");'));
   assert.ok(cancel.includes("const fresh = await getMeta({ owner: adminOrOwnerCred() });"), "lee lo vigente en el servidor");
   assert.ok(cancel.includes("Object.assign(st, lgFormFromSettings());"), "descarta el formulario de liguilla");
-  assert.ok(cancel.includes("sec.outerHTML = reglasLiguillaCardHtml(st, true, false);"), "sólo repinta su tarjeta (lo escrito en las demás se queda)");
+  assert.ok(cancel.includes("sec.outerHTML = reglasLiguillaCardHtml(st, !!(currentUser && currentUser.isAdmin), false);"), "sólo repinta su tarjeta (lo escrito en las demás se queda)");
   assert.doesNotMatch(cancel.slice(0, cancel.indexOf("}else{")), /await repaint\(\)/, "no repinta toda la pantalla");
   assert.doesNotMatch(cancel, /saveProtected\(|setMeta|liguillaLock\s*=|publish|_lgReturn\s*=/, "no escribe nada ni publica (sólo vuelve a conectar la tarjeta)");
   assert.match(cancel, /La liguilla sigue sin configurar\./);
