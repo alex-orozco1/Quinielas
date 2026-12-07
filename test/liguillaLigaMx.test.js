@@ -115,7 +115,7 @@ test("UI: una sola regla (lgAvailable → isLigaMxSettings) decide tarjeta, edit
   const fn = src.slice(src.indexOf("function lgAvailable(){"), src.indexOf("function lgAvailable(){") + 200);
   assert.ok(fn.includes("LG.isLigaMxSettings(meta.settings)"), "usa la regla compartida con la competencia guardada");
   assert.ok(!/\|\|\s*"4350"/.test(fn), "sin respaldo 4350");
-  assert.ok(src.includes("${lgAvailable() ? reglasLiguillaCardHtml(st.lg, unlocked, noPasswordYet) : ``}"), "tarjeta en Tus reglas");
+  assert.ok(src.includes("${lgAvailable() ? reglasLiguillaCardHtml(st.lg, !!(currentUser && currentUser.isAdmin), false) : ``}"), "tarjeta en Tus reglas");
   assert.ok(src.includes("if(lgAvailable()) wireReglasLiguilla(body, st.lg, repaint, saveProtected);"));
   assert.ok(src.includes('if(!lgAvailable() && !(editingRound && editingRound.stage === "liguilla")) return "";'), "editor de fase");
   assert.ok(src.includes('const liguilla = f.stage === "liguilla" && lgAvailable();'), "jornada nueva");

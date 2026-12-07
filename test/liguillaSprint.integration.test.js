@@ -9,7 +9,7 @@
 // la base, como en betCloses.integration.test.js.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { itest, setup, teardown, dbQuery, call, kvPath, quiniela: quinielaBase } = require("./helpers/realServer");
+const { itest, setup, teardown, dbQuery, call, kvPath, quiniela: quinielaBase, setLiguillaRules } = require("./helpers/realServer");
 // La liguilla es sólo de Liga MX: estas quinielas guardan esa competencia.
 const quiniela = (tag) => quinielaBase(tag, { league: "4350" });
 const L = require("../liguillaScoring");
@@ -43,10 +43,14 @@ function liguillaRound(tag, over = {}) {
   };
 }
 // Una quiniela con reglas de liguilla y una jornada de liguilla en borrador.
+// Las reglas se guardan por su ruta (las de un guardado general no cuentan).
 async function conLiguilla(tag, { rules = RULES, round } = {}) {
   const q = await quiniela(tag);
+  if (rules) {
+    const g = await setLiguillaRules(q, rules);
+    assert.equal(g.status, 200, JSON.stringify(g.body));
+  }
   const v = await read(q);
-  if (rules) v.settings.liguilla = rules;
   v.rounds = [round || liguillaRound(tag)];
   const r = await write(q, v);
   assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -83,12 +87,13 @@ test.describe("liguilla en el servidor real", () => {
     assert.deepEqual(st.liguillaLocks[0].rules, RULES);
   });
 
-  itest("D1 · con candado: cambiar reglas 409; borrar la jornada no lo quita; el cliente no puede escribir el candado", async () => {
+  itest("D1 · con candado: un guardado general no cambia las reglas; borrar la jornada no quita el candado; el cliente no puede escribirlo", async () => {
     const q = await conLiguilla("candado");
     assert.equal((await publicar(q, "r_lgcandado")).status, 200);
     const v = await read(q);
     v.settings.liguilla = { capture: "score", resultPoints: 1, exactBonus: 3 };
-    assert.deepEqual([(await write(q, v)).status, (await write(q, v)).body.error], [409, "liguilla_rules_locked"]);
+    assert.equal((await write(q, v)).status, 200, "el resto del guardado sigue");
+    assert.deepEqual((await stored(q)).settings.liguilla, RULES, "las reglas no cambian por un guardado general");
 
     const sinJornada = await read(q);
     sinJornada.rounds = [];
@@ -97,9 +102,11 @@ test.describe("liguilla en el servidor real", () => {
     const st = await stored(q);
     assert.equal(st.rounds.length, 0);
     assert.equal(st.liguillaLocks.length, 1, "el candado sigue aunque la jornada ya no exista");
-    const otra = await read(q);
-    otra.settings.liguilla = { capture: "result", resultPoints: 3, exactBonus: 0 };
-    assert.equal((await write(q, otra)).body.error, "liguilla_rules_locked");
+    // Con candado, la ruta de reglas sólo corrige los puntos: cambiar la forma
+    // de pronosticar se rechaza.
+    const otra = await setLiguillaRules(q, { resultPoints: 3, exactBonus: 0 });
+    assert.deepEqual([otra.status, otra.body.error], [409, "liguilla_capture_change_blocked"]);
+    assert.deepEqual((await stored(q)).liguillaLocks[0].rules, RULES);
   });
 
   itest("D1 · empezar torneo sin cerrar: el tablero se conserva con sus reglas; el torneo nuevo empieza sin candado", async () => {
@@ -111,9 +118,8 @@ test.describe("liguilla en el servidor real", () => {
     assert.equal(nc.status, 200, JSON.stringify(nc.body));
     const v = await read(q);
     assert.equal(v.rounds.length, 1, "empezar sin cerrar conserva el tablero");
-    v.settings.liguilla = { capture: "result", resultPoints: 2, exactBonus: 0 };
-    const r = await write(q, v);
-    assert.equal(r.status, 200, "el torneo nuevo no tiene candado: " + JSON.stringify(r.body));
+    const r = await setLiguillaRules(q, { resultPoints: 2, exactBonus: 0 });
+    assert.deepEqual([r.status, r.body.mode], [200, "configure"], "el torneo nuevo no tiene candado: " + JSON.stringify(r.body));
     const st = await stored(q);
     assert.deepEqual(st.rounds[0].scoring, RULES, "la jornada anterior conserva sus reglas");
   });
@@ -129,18 +135,20 @@ test.describe("liguilla en el servidor real", () => {
     const v = await read(q);
     assert.equal(v.rounds.length, 0, "cerrar despeja el tablero");
     assert.ok(Array.isArray(v.pastTournaments) && v.pastTournaments.length === 1, "y archiva");
-    v.settings.liguilla = { capture: "result", resultPoints: 2, exactBonus: 0 };
-    assert.equal((await write(q, v)).status, 200);
+    const r = await setLiguillaRules(q, { resultPoints: 2, exactBonus: 0 });
+    assert.deepEqual([r.status, r.body.mode], [200, "configure"], JSON.stringify(r.body));
   });
 
-  itest("D1 · el admin con PIN (sin contraseña) no cambia las reglas de liguilla: se conservan las guardadas", async () => {
+  itest("D1 · un guardado general (con PIN de admin) no cambia las reglas de liguilla; la ruta de reglas sí, con su propio acceso", async () => {
     const q = await conLiguilla("pinadmin");
     const v = await read(q);
     v.settings.liguilla = { capture: "result", resultPoints: 5, exactBonus: 0 };
     const r = await write(q, v, anaPin(q));
     assert.equal(r.status, 200);
-    assert.equal(r.body.ruleFieldsKept, true);
-    assert.deepEqual((await stored(q)).settings.liguilla, RULES);
+    assert.deepEqual((await stored(q)).settings.liguilla, RULES, "por el guardado general, nada");
+    const g = await setLiguillaRules(q, { resultPoints: 5, exactBonus: 0 }, { headers: anaPin(q) });
+    assert.deepEqual([g.status, g.body.mode], [200, "configure"], JSON.stringify(g.body));
+    assert.deepEqual((await stored(q)).settings.liguilla, { capture: "result", resultPoints: 5, exactBonus: 0 });
   });
 
   itest("D5/D6 · no se publica con rival por definir; una jornada publicada como regular no pasa a liguilla", async () => {

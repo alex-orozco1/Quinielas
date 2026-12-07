@@ -1133,7 +1133,7 @@ const ADMIN_PASSWORD_MIN_LENGTH = 8;
 const ADMIN_PASSWORD_MAX_LENGTH = 200;
 // Liguilla: la configuración de liguilla es una regla del juego más, con la
 // misma protección (sprint de liguilla, H11).
-const RULE_SETTINGS_FIELDS = Object.freeze(["entryFee", "pointsPerCorrectPick", "liguilla"]);
+const RULE_SETTINGS_FIELDS = Object.freeze(["entryFee", "pointsPerCorrectPick"]);
 function creatorIdOf(value) {
   const id = value && value.creatorId;
   return typeof id === "string" && id ? id : null;
@@ -1401,6 +1401,15 @@ function mergeProtectedMetaFields(oldValue, newValue, authTier, roundsWrite, opt
       else delete merged.settings[f];
     });
   }
+
+  // Las reglas de liguilla (settings.liguilla) sólo las cambia
+  // POST /api/quinielas/:slug/liguilla/rules: cualquier admin de la quiniela,
+  // contra las reglas que veía (sin sobrescribir lo que otro guardó en medio)
+  // y con registro de quién, cuándo y de qué a qué. Un guardado general de la
+  // meta, de cualquier nivel, conserva siempre las guardadas: una pestaña
+  // abierta antes no las revierte ni las borra en silencio.
+  if (oldSettings && "liguilla" in oldSettings) merged.settings.liguilla = JSON.parse(JSON.stringify(oldSettings.liguilla));
+  else delete merged.settings.liguilla;
 
   // AUD-03: un descuento de una jornada ya archivada (de un torneo cerrado)
   // no vuelve al torneo en curso, venga de una pestaña abierta antes del
@@ -6439,16 +6448,43 @@ app.post("/api/platform/quinielas/:slug/settings", async (req, res) => {
   }
 });
 
-// ---------- HOTFIX: corregir las reglas de liguilla ya fijadas ----------
+// ---------- Reglas de liguilla: configurarlas y corregirlas ----------
 //
-// Sólo con la CONTRASEÑA de administrador (un PIN, aunque sea de admin, o una
-// sesión no bastan), contra la fila leída bajo bloqueo. El cambio entero lo
-// hace liguillaRules.correctLiguillaRules() y se guarda en UNA escritura de
-// la meta dentro de la transacción: o cambian la configuración, el candado,
-// la copia de cada jornada de liguilla publicada del torneo en curso y su
-// registro, o no cambia nada. Pronósticos, resultados y fase regular no se
-// tocan. Queda en `liguillaRulesHistory` quién (vía contraseña; el
-// participante de la sesión si la hay), cuándo y de qué a qué.
+// Cualquier ADMIN VIGENTE de ESTA quiniela, con su propio acceso: la
+// contraseña de administrador, su sesión de admin o su PIN de admin (atado a
+// su participante). No hace falta ser el creador. Un admin revocado, un
+// participante, otra quiniela o nada: 403 liguilla_admin_required.
+//
+// Antes de que la liguilla quede fija (sin candado en el torneo en curso):
+// guarda la configuración (liguillaRules.configureLiguillaRules). Fijada:
+// corrige los puntos (correctLiguillaRules) sin cambiar la forma de
+// pronosticar. En los dos casos contra la fila leída bajo bloqueo y contra las
+// reglas que el admin veía (`expected`): si otro las cambió en medio, 409 con
+// las vigentes y no cambia nada. Todo se guarda en UNA escritura de la meta:
+// configuración, candado, copia de cada jornada de liguilla publicada del
+// torneo en curso y su registro (`liguillaRulesHistory`: quién, con qué
+// acceso, cuándo, de qué a qué). Pronósticos, resultados y fase regular no se
+// tocan, y ninguna captura cerrada se reabre.
+function liguillaRulesActor(req, slug, value) {
+  const participants = Array.isArray(value && value.participants) ? value.participants : [];
+  const session = readSessionFromCookie(req, slug);
+  const sessionAdmin = session
+    ? participants.find((x) => x && x.id === session.participantId && x.isAdmin && session.pinFp === pinFingerprint(x.pin))
+    : null;
+  if (headerIsOwnerPassword(req, slug, value)) {
+    return { participantId: sessionAdmin ? sessionAdmin.id : null, via: "admin_password" };
+  }
+  const bound = boundParticipantId(req);
+  const provided = req.get("x-qracks-auth") || "";
+  if (bound && provided) {
+    const p = participants.find((x) => x && x.id === bound);
+    if (p && p.isAdmin && p.pin && checkCredential(req, slug, p.id, provided, p.pin)) {
+      return { participantId: p.id, via: "admin_pin" };
+    }
+  }
+  if (sessionAdmin) return { participantId: sessionAdmin.id, via: "admin_session" };
+  return null;
+}
 app.post("/api/quinielas/:slug/liguilla/rules", rateLimit("liguilla-rules"), async (req, res) => {
   const slug = req.params.slug;
   const metaKey = `quiniela:${slug}:meta`;
@@ -6464,28 +6500,25 @@ app.post("/api/quinielas/:slug/liguilla/rules", rateLimit("liguilla-rules"), asy
       await client.query("ROLLBACK");
       return res.status(404).json({ error: "not_found" });
     }
-    const ownerPassword = value.settings ? value.settings.ownerPassword : null;
-    if (!ownerPassword) {
-      await client.query("ROLLBACK");
-      return res.status(409).json({ error: "no_admin_password" });
-    }
-    if (!headerIsOwnerPassword(req, slug, value)) {
+    const actor = liguillaRulesActor(req, slug, value);
+    if (!actor) {
       await client.query("ROLLBACK");
       if (sendIfCredentialThrottled(req, res)) return;
-      return res.status(403).json({ error: "wrong_admin_password" });
+      return res.status(403).json({ error: "liguilla_admin_required" });
     }
     const entry = platformIdx && Array.isArray(platformIdx.quinielas)
       ? platformIdx.quinielas.find((q) => q.slug === slug) : null;
     const scopeId = entry && entry.tournamentScope ? entry.tournamentScope.id : null;
     const consumed = scopeId ? tournamentScope.readConsumedByScope(entry)[scopeId] : null;
-    const session = readSessionFromCookie(req, slug);
-    const result = liguillaRules.correctLiguillaRules({
-      value, scopeId,
-      scopeRoundIds: Array.isArray(consumed) ? new Set(consumed.map(String)) : null,
-      expected: body.expected, next: body.rules,
-      actor: session ? { participantId: session.participantId } : null,
-      nowIso: new Date().toISOString(),
-    });
+    const locked = !!liguillaRules.lockFor(value.liguillaLocks, scopeId || liguillaRules.LEGACY_SCOPE);
+    const nowIso = new Date().toISOString();
+    const result = locked
+      ? liguillaRules.correctLiguillaRules({
+        value, scopeId,
+        scopeRoundIds: Array.isArray(consumed) ? new Set(consumed.map(String)) : null,
+        expected: body.expected, next: body.rules, actor, nowIso,
+      })
+      : liguillaRules.configureLiguillaRules({ value, scopeId, expected: body.expected, next: body.rules, actor, nowIso });
     if (!result.ok) {
       await client.query("ROLLBACK");
       const { ok, status, ...rest } = result;
@@ -6494,11 +6527,11 @@ app.post("/api/quinielas/:slug/liguilla/rules", rateLimit("liguilla-rules"), asy
     const storedAfterLiguillaRules = stampMetaWrite(result.value, value);
     await putRow(metaKey, storedAfterLiguillaRules, client);
     await client.query("COMMIT");
-    console.log("liguilla_rules_corrected", { slug, scopeId, from: result.entry.from, to: result.entry.to, rounds: result.entry.rounds.length });
-    res.json({ ok: true, rules: result.entry.to, rounds: result.entry.rounds.length, roundsRevision: storedAfterLiguillaRules.roundsRevision });
+    console.log(locked ? "liguilla_rules_corrected" : "liguilla_rules_configured", { slug, scopeId, via: actor.via, from: result.entry.from, to: result.entry.to, rounds: result.entry.rounds.length });
+    res.json({ ok: true, mode: locked ? "correct" : "configure", rules: result.entry.to, rounds: result.entry.rounds.length, roundsRevision: storedAfterLiguillaRules.roundsRevision });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
-    console.error("liguilla rules correction failed", { slug, message: err.message });
+    console.error("liguilla rules save failed", { slug, message: err.message });
     res.status(500).json({ error: "server_error" });
   } finally {
     client.release();

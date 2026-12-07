@@ -194,7 +194,23 @@ async function closeWithSnapshot(slug, headers, { expectedCycle, closeIntentId, 
   });
 }
 
+// Reglas de liguilla: sólo por su ruta (POST /api/quinielas/:slug/liguilla/rules),
+// contra las que estaban guardadas. opts.headers: el acceso (por defecto la
+// contraseña de administrador); opts.expected: lo que el admin veía (por
+// defecto, lo guardado en la base en ese momento).
+async function setLiguillaRules(q, rules, opts = {}) {
+  let expected = opts.expected;
+  if (expected === undefined) {
+    const row = (await dbQuery("SELECT value FROM kv WHERE key = $1", [q.metaKey])).rows[0];
+    const v = row ? row.value : null;
+    const st = v && v.settings && v.settings.liguilla != null ? v.settings.liguilla : null;
+    expected = st ? { resultPoints: st.resultPoints, exactBonus: st.exactBonus } : null;
+  }
+  const body = { expected, rules: rules && { resultPoints: rules.resultPoints, exactBonus: rules.exactBonus } };
+  return call("POST", `/api/quinielas/${q.slug}/liguilla/rules`, { headers: opts.headers || { "X-Qracks-Auth": q.owner }, body });
+}
+
 module.exports = {
   SKIP, itest, PLATFORM_PASSWORD, setup, teardown, startServer, stopServer, dbQuery, withRowLocked, serverOutput, databaseUrl,
-  freshIp, call, Browser, kvPath, quiniela, trustedBrowsers, guessFrom, closeWithSnapshot,
+  freshIp, call, Browser, kvPath, quiniela, trustedBrowsers, guessFrom, closeWithSnapshot, setLiguillaRules,
 };

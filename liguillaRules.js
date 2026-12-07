@@ -389,6 +389,48 @@ function applyMatchPick({ meta, picksDoc, roundId, matchId, value, expected, now
 // (otra pestaña corrigió antes), se rechaza sin cambiar nada.
 // `scopeRoundIds`: los ids de las jornadas publicadas en el torneo en curso
 // (platform_index), o null cuando no hay ciclos (quiniela sin registro).
+// Quién cambió las reglas, para el registro: el participante (si se sabe) y
+// con qué acceso de administrador (contraseña de administrador, PIN de admin
+// o sesión de admin). Lo arma el servidor; nunca sale de la petición.
+function auditActor(actor) {
+  const via = actor && typeof actor.via === "string" ? actor.via : "admin_password";
+  return actor && actor.participantId != null ? { participantId: String(actor.participantId), via } : { via };
+}
+
+// Guardar las reglas de liguilla ANTES de que queden fijas (sin candado en el
+// torneo en curso). Cualquier admin de la quiniela. `expected` son las reglas
+// que el admin veía guardadas (null: ninguna): si otra pestaña o persona las
+// cambió en medio, 409 con las vigentes y no se cambia nada.
+function configureLiguillaRules({ value, scopeId, expected, next, actor, nowIso }) {
+  const scope = scopeId || LEGACY_SCOPE;
+  if (!isObj(value)) return fail(404, "not_found");
+  if (!L.isLigaMxSettings(value.settings)) return fail(409, "liguilla_not_available");
+  const lock = lockFor(value.liguillaLocks, scope);
+  if (lock) return fail(409, "liguilla_rules_locked", { lockedAt: lock.lockedAt, current: L.validateRules(lock.rules).ok ? { ...L.validateRules(lock.rules).rules } : null });
+  const saved = isObj(value.settings) && value.settings.liguilla != null ? L.validateRules(value.settings.liguilla) : null;
+  const current = saved && saved.ok ? saved.rules : null;
+  if (expected == null) {
+    if (current) return fail(409, "liguilla_rules_changed", { current: { ...current } });
+  } else {
+    const exp = L.validateRules(expected);
+    if (!exp.ok || !current || !L.sameRules(exp.rules, current)) {
+      return fail(409, "liguilla_rules_changed", { current: current ? { ...current } : null });
+    }
+  }
+  const v = L.validateRules(next);
+  if (!v.ok) return fail(400, v.reason);
+  if (current && L.sameRules(v.rules, current)) return fail(400, "liguilla_rules_unchanged");
+  const doc = JSON.parse(JSON.stringify(value));
+  doc.settings = isObj(doc.settings) ? doc.settings : {};
+  doc.settings.liguilla = { ...v.rules };
+  const entry = {
+    kind: "configure", at: nowIso, scopeId: scope, by: auditActor(actor),
+    from: current ? { ...current } : null, to: { ...v.rules }, rounds: [],
+  };
+  doc.liguillaRulesHistory = [...(Array.isArray(doc.liguillaRulesHistory) ? doc.liguillaRulesHistory : []), entry].slice(-50);
+  return { ok: true, value: doc, entry };
+}
+
 function correctLiguillaRules({ value, scopeId, scopeRoundIds, expected, next, actor, nowIso }) {
   const scope = scopeId || LEGACY_SCOPE;
   if (!isObj(value)) return fail(404, "not_found");
@@ -437,8 +479,7 @@ function correctLiguillaRules({ value, scopeId, scopeRoundIds, expected, next, a
   doc.settings = isObj(doc.settings) ? doc.settings : {};
   doc.settings.liguilla = { ...newRules };
   const entry = {
-    at: nowIso, scopeId: scope,
-    by: actor && actor.participantId ? { participantId: String(actor.participantId), via: "admin_password" } : { via: "admin_password" },
+    kind: "correct", at: nowIso, scopeId: scope, by: auditActor(actor),
     from: { ...current.rules }, to: { ...newRules }, rounds: changedRounds.map(String),
   };
   doc.liguillaRulesHistory = [...(Array.isArray(doc.liguillaRulesHistory) ? doc.liguillaRulesHistory : []), entry].slice(-50);
@@ -447,6 +488,6 @@ function correctLiguillaRules({ value, scopeId, scopeRoundIds, expected, next, a
 }
 
 module.exports = {
-  LEGACY_SCOPE, lockFor, canonical, applyLiguillaWrite, checkLiguillaResults, correctLiguillaRules,
+  LEGACY_SCOPE, lockFor, canonical, applyLiguillaWrite, checkLiguillaResults, correctLiguillaRules, configureLiguillaRules,
   validateLiguillaPicksWrite, storedMatchPick, applyMatchPick,
 };

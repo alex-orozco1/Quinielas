@@ -511,7 +511,10 @@ test("FRONTEND: the admin toggle asks for the admin password instead of claiming
 
 test("FRONTEND: PIN and password screens say 'too many attempts' when that is the reason", () => {
   assert.ok(/function pinFailureMessage\(result, fallback\)\{\s*return result && result\.error === "too_many_attempts"/.test(indexSrc));
-  assert.equal((indexSrc.match(/toast\(pinFailureMessage\(/g) || []).length, 8, "PIN login, change PIN, admin re-auth, Ajustes, Tus reglas, Tus reglas · Liguilla, Panel de plataforma, ¿Olvidaste tu PIN?");
+  assert.equal((indexSrc.match(/toast\(pinFailureMessage\(/g) || []).length, 7, "PIN login, change PIN, admin re-auth, Ajustes, Tus reglas, Panel de plataforma, ¿Olvidaste tu PIN?");
+  // La liguilla ya no pide contraseña: sus errores (también «demasiados
+  // intentos») se dicen en la tarjeta (lgSaveErrorMessage).
+  assert.ok(/if\(err === "too_many_attempts"\) return pinFailureMessage\(/.test(indexSrc));
 });
 
 // ---- "éxito falso" after a participants refresh (Product QA F4) ----------

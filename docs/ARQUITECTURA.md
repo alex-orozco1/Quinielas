@@ -97,7 +97,7 @@ Si la base no responde, reintenta 5 veces cada 3 s y luego termina.
 | Almacén genérico | `GET`, `POST` y `DELETE` `/api/kv/:key`, sólo para las claves que reconoce `classifyKey` | §3 |
 | Jornadas y torneo | `POST /api/quinielas/:slug/sync-competition`, `GET /api/quinielas/:slug/sports-results`, `GET /api/quinielas/:slug/rounds/:roundId/sports-results`, `POST /api/quinielas/:slug/tournament/close`, `POST /api/quinielas/:slug/tournament/new-cycle` | [flujos/jornadas.md](flujos/jornadas.md) |
 | Pronósticos | `POST /api/picks-batch`, `POST /api/submit-bet-answer` y los picks por `/api/kv` | [flujos/pronosticos.md](flujos/pronosticos.md) |
-| Liguilla | `POST /api/quinielas/:slug/picks/:pid/match`, `POST /api/quinielas/:slug/liguilla/rules` | [flujos/pronosticos.md](flujos/pronosticos.md) |
+| Liguilla | `POST /api/quinielas/:slug/picks/:pid/match`, `POST /api/quinielas/:slug/liguilla/rules` (configurar y corregir las reglas: cualquier admin, ver [flujos/acceso.md](flujos/acceso.md) §8) | [flujos/pronosticos.md](flujos/pronosticos.md) |
 | Plan | `GET /api/quinielas/:slug/plan` | [flujos/planes.md](flujos/planes.md) |
 | Pagos | `POST /api/payments/stripe/webhook`, `POST /api/quinielas/:slug/checkout`, `GET /api/quinielas/:slug/checkout/:purchaseId` | [flujos/pagos.md](flujos/pagos.md) |
 | Plataforma | `POST /api/verify-platform`, `POST /api/platform/quinielas/:slug/entitlement`, `POST /api/platform/quinielas/:slug/settings`, `POST /api/delete-quiniela`, `GET /api/platform/payments-readiness`, `GET /api/platform/client-ip-check`, `GET /api/platform-sports-health`, `GET /api/platform-analytics` | §2.1 |
