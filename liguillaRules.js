@@ -110,8 +110,10 @@ function hasLiguillaInProgress(value, scope) {
 // `seenRules`: las reglas de liguilla que traía la escritura entrante (lo que
 // veía quien guarda), antes de que el servidor restaure las guardadas; si la
 // escritura no las trae, undefined. Al FIJAR el candado (primera jornada de
-// liguilla publicada del torneo) tienen que ser las guardadas: si otro admin
-// las cambió en medio, 409 liguilla_rules_changed y no se publica nada.
+// liguilla publicada del torneo) la escritura tiene que traerlas y tienen que
+// ser las guardadas: si faltan o si otro admin las cambió en medio, 409
+// liguilla_rules_changed con las vigentes y no se publica nada. Guardar
+// borradores y publicar jornadas posteriores no lo exige.
 function applyLiguillaWrite({ oldValue, merged, scopeId, nowIso, seenRules }) {
   const scope = scopeId || LEGACY_SCOPE;
   const old = isObj(oldValue) ? oldValue : {};
@@ -256,7 +258,9 @@ function applyLiguillaWrite({ oldValue, merged, scopeId, nowIso, seenRules }) {
       if (!lock) {
         const v = L.validateRules(settings.liguilla);
         if (!v.ok) return fail(409, "liguilla_rules_required", { roundNumber: round.number });
-        if (seenRules !== undefined && !L.sameRules(seenRules, v.rules)) {
+        // La escritura TIENE que traer las reglas que veía quien publica: si
+        // faltan o no son las guardadas, no se publica ni se fija nada.
+        if (seenRules === undefined || !L.sameRules(seenRules, v.rules)) {
           return fail(409, "liguilla_rules_changed", { roundNumber: round.number, current: { ...v.rules } });
         }
         lock = { scopeId: scope, lockedAt: nowIso, roundId: round.id, roundNumber: round.number, rules: { ...v.rules } };

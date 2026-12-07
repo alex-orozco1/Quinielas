@@ -181,6 +181,39 @@ test.describe("liguilla: cualquier admin configura y corrige (servidor real)", (
     }
   });
 
+  itest("primera publicación SIN las reglas que vio el admin: 409 con las vigentes, sin publicar ni fijar; borradores y publicaciones posteriores no lo exigen", async () => {
+    const q = await grupo("pubsinreglas");
+    assert.equal((await rules(q, pin(q.ana), { expected: null, rules: R(2, 1) })).status, 200);
+    const sinReglas = (v) => { delete v.settings.liguilla; return v; };
+    // Guardar un borrador de liguilla sin las reglas: no se exige.
+    let v = sinReglas(await read(q));
+    v.rounds.push(lgRound("vta", 19));
+    const borrador = await write(q, v, pin(q.beto));
+    assert.equal(borrador.status, 200, "un borrador no lo exige: " + JSON.stringify(borrador.body));
+    // Primera publicación sin las reglas: 409, nada publicado ni fijado.
+    v = sinReglas(await read(q));
+    v.rounds.find((r) => r.id === "ida").published = true;
+    const pub = await write(q, v, pin(q.beto));
+    assert.deepEqual(errOf(pub), [409, "liguilla_rules_changed"], JSON.stringify(pub.body));
+    assert.ok(L.sameRules(pub.body.current, R(2, 1)), "trae las vigentes");
+    let st = await stored(q);
+    assert.equal(st.rounds.find((r) => r.id === "ida").published, false, "no se publicó");
+    assert.equal(st.liguillaLocks, undefined, "no se fijó nada");
+    assert.ok(L.sameRules(st.settings.liguilla, R(2, 1)), "las reglas guardadas siguen");
+    // Con las vigentes a la vista: se publica y se fijan esas.
+    v = await read(q);
+    v.rounds.find((r) => r.id === "ida").published = true;
+    assert.equal((await write(q, v, pin(q.beto))).status, 200);
+    st = await stored(q);
+    assert.ok(L.sameRules(st.liguillaLocks[0].rules, R(2, 1)));
+    // Una publicación posterior (ya hay candado) no lo exige.
+    v = sinReglas(await read(q));
+    v.rounds.find((r) => r.id === "vta").published = true;
+    const despues = await write(q, v, pin(q.beto));
+    assert.equal(despues.status, 200, "publicación posterior: " + JSON.stringify(despues.body));
+    assert.equal((await stored(q)).rounds.find((r) => r.id === "vta").published, true);
+  });
+
   itest("publicar con reglas viejas a la vista: si otro admin las cambió en medio, no se publica ni se fija nada (409); con las vigentes, sí", async () => {
     const q = await grupo("pubviejas");
     assert.equal((await rules(q, pin(q.ana), { expected: null, rules: R(1, 0) })).status, 200);   // X: sólo resultado

@@ -18,7 +18,8 @@ const meta = (league, over = {}) => ({ settings: { pointsPerCorrectPick: 1, ...(
 const clone = (v) => JSON.parse(JSON.stringify(v));
 function write(old, mutate, scopeId = "t1") {
   const merged = clone(old); mutate(merged);
-  const out = R.applyLiguillaWrite({ oldValue: old, merged, scopeId, nowIso: NOW });
+  // Como el servidor: las reglas que trae la escritura son las que veía quien guarda.
+  const out = R.applyLiguillaWrite({ oldValue: old, merged, seenRules: merged.settings && "liguilla" in merged.settings ? clone(merged.settings.liguilla) : undefined, scopeId, nowIso: NOW });
   return { out, merged };
 }
 const err = (w) => (w.out && w.out.ok === false ? [w.out.status, w.out.error] : "ok");
