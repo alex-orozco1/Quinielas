@@ -29,20 +29,24 @@ function fakeStorage(broken) {
     data,
   };
 }
-function reminder({ isAdmin = true, league, rounds, liguilla, lock, lgModule = LG, slug = "liga-amigos", epoch, storage = fakeStorage(), dismiss = false } = {}) {
-  const meta = { settings: { ...(league !== undefined ? { sportsdbLeagueId: league } : {}), ...(liguilla ? { liguilla } : {}) }, rounds: rounds || [], ...(lock ? { liguillaLock: lock } : {}), ...(epoch !== undefined ? { tournamentEpoch: epoch } : {}) };
+// `cycle`: el ciclo del torneo que devuelve /plan (plan.tournament.cycle);
+// null = el plan no se pudo leer. `planSlug`: de qué quiniela es el plan en memoria.
+function reminder({ isAdmin = true, league, rounds, liguilla, lock, lgModule = LG, slug = "liga-amigos", cycle = 1, planSlug, storage = fakeStorage(), dismiss = false } = {}) {
+  const meta = { settings: { ...(league !== undefined ? { sportsdbLeagueId: league } : {}), ...(liguilla ? { liguilla } : {}) }, rounds: rounds || [], ...(lock ? { liguillaLock: lock } : {}) };
+  const planState = cycle == null ? null : { plan: "FREE", tournament: { cycle } };
   const src = [
     html.match(/  const LIGA_MX_LEAGUE_ID = "4350";/)[0],
     html.match(/  const LG_REMINDER_FROM_ROUND = 15;/)[0],
     fn("function lgConfigRules()"),
     fn("function liguillaReminderDue()"),
+    fn("function lgReminderCycle()"),
     fn("function lgReminderDismissKey()"),
     fn("function lgReminderDismissed()"),
     fn("function dismissLgReminder()"),
     fn("function liguillaReminderHtml()"),
   ].join("\n");
-  return new Function("LG", "meta", "currentUser", "isLg", "SLUG", "window", `${src}\nif (${dismiss}) dismissLgReminder();\nreturn { due: liguillaReminderDue(), html: liguillaReminderHtml(), key: lgReminderDismissKey() };`)(
-    lgModule, meta, { isAdmin }, (r) => !!(r && r.stage === "liguilla"), slug, { localStorage: storage });
+  return new Function("LG", "meta", "currentUser", "isLg", "SLUG", "window", "planState", "planStateSlug", `${src}\nif (${dismiss}) dismissLgReminder();\nreturn { due: liguillaReminderDue(), html: liguillaReminderHtml(), key: lgReminderDismissKey() };`)(
+    lgModule, meta, { isAdmin }, (r) => !!(r && r.stage === "liguilla"), slug, { localStorage: storage }, planState, planSlug === undefined ? slug : planSlug);
 }
 const R = (number, extra) => ({ id: "r" + number, number, published: true, ...extra });
 
@@ -122,17 +126,33 @@ test("«Cancelar» de liguilla: vuelve a lo guardado vigente, sin guardar, publi
   assert.match(cancel, /La liguilla sigue sin configurar\./);
 });
 
-test("recordatorio: «Ahora no» lo oculta en ESTA quiniela y ESTE torneo, en este navegador; vuelve en el torneo siguiente o en otra quiniela", () => {
+test("recordatorio: «Ahora no» lo oculta en ESTA quiniela y ESTE torneo (ciclo del servidor), en este navegador; vuelve en el torneo siguiente o en otra quiniela", () => {
   const storage = fakeStorage();
   const base = { league: "4350", rounds: [R(15)], storage };
-  const off = reminder({ ...base, epoch: 2, dismiss: true });
+  const off = reminder({ ...base, cycle: 2, dismiss: true });
   assert.equal(off.due, true, "las condiciones siguen cumpliéndose");
   assert.equal(off.html, "", "descartado: no se pinta");
-  assert.equal(off.key, "qracks_lg_reminder_dismissed_liga-amigos_2");
-  assert.equal(reminder({ ...base, epoch: 2 }).html, "", "sigue oculto al volver (mismo torneo)");
-  assert.notEqual(reminder({ ...base, epoch: 3 }).html, "", "torneo nuevo: vuelve");
-  assert.notEqual(reminder({ ...base, epoch: 2, slug: "otra-quiniela" }).html, "", "otra quiniela: vuelve");
-  assert.equal(reminder({ ...base, dismiss: true }).key, "qracks_lg_reminder_dismissed_liga-amigos_0", "sin época guardada: torneo 0");
+  assert.equal(off.key, "qracks_lg_reminder_dismissed_liga-amigos_c2");
+  assert.equal(reminder({ ...base, cycle: 2 }).html, "", "sigue oculto al volver (mismo torneo)");
+  // El ciclo cambia al cerrar Y al «Empezar un torneo nuevo» sin cerrar
+  // (tournamentEpoch sólo cambia al cerrar: no sirve para esto).
+  assert.notEqual(reminder({ ...base, cycle: 3 }).html, "", "torneo nuevo: vuelve");
+  assert.notEqual(reminder({ ...base, cycle: 2, slug: "otra-quiniela" }).html, "", "otra quiniela: vuelve");
+  assert.notEqual(reminder({ ...base, cycle: 2, planSlug: "otra-quiniela" }).html, "", "un plan en memoria de otra quiniela no cuenta");
+});
+
+test("recordatorio: sin el ciclo del torneo (plan sin leer) se muestra y «Ahora no» no guarda nada", () => {
+  const storage = fakeStorage();
+  const r = reminder({ league: "4350", rounds: [R(15)], storage, cycle: null, dismiss: true });
+  assert.equal(r.key, null);
+  assert.notEqual(r.html, "");
+  assert.equal(storage.data.size, 0);
+});
+
+test("recordatorio: antes de pintar se lee el plan, sólo si el recordatorio aplica", () => {
+  const prep = fn("async function prepareLiguillaReminder()");
+  assert.ok(prep.includes("if(!liguillaReminderDue()) return;") && prep.includes("await loadPlan();"));
+  assert.equal((html.match(/await prepareLiguillaReminder\(\);/g) || []).length, 2, "Jornada y Admin → Jornadas");
 });
 
 test("recordatorio: sin almacenamiento disponible no se rompe y se sigue mostrando", () => {

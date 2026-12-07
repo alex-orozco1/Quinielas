@@ -7968,6 +7968,7 @@
     const heroCoversPending = !!(heroRound && pending && pending.round.id === heroRound.id);
     // MS2: the admin's «Siguiente paso», from the real state of the quiniela.
     const nextStep = currentUser.isAdmin ? await nextStepInfo() : null;
+    await prepareLiguillaReminder();
     if(!main.isConnected) return;
     const nextStepHtml = nextStepCardHtml(nextStep);
     const inviteBtnHtml = currentUser.isAdmin && meta.rounds.some(r => r.published !== false) ? `<button class="btn btn-ghost btn-sm" id="qz-open-invite">🔗 Invitar</button>` : null;
@@ -10431,21 +10432,37 @@
     if(meta.liguillaLock || lgConfigRules()) return false;
     return (meta.rounds || []).some(r => r && r.published !== false && !isLg(r) && Number(r.number) >= LG_REMINDER_FROM_ROUND);
   }
-  // «Ahora no»: se recuerda en ESTE navegador por quiniela y por torneo
-  // (tournamentEpoch cambia al empezar uno nuevo), así que en el torneo
-  // siguiente vuelve a aparecer. Es sólo orientación: las reglas se siguen
-  // configurando desde Admin → Tus reglas, y el servidor sigue exigiéndolas
-  // antes de publicar la liguilla.
+  // «Ahora no»: se recuerda en ESTE navegador por quiniela y por torneo. El
+  // torneo es el ciclo que lleva el servidor (plan.tournament.cycle), que
+  // cambia tanto al cerrar como al «Empezar un torneo nuevo» sin cerrar, así
+  // que en el torneo siguiente vuelve a aparecer. Sin el ciclo (plan sin
+  // leer) se muestra y el descarte no se guarda. Es sólo orientación: las
+  // reglas se siguen configurando desde Admin → Tus reglas, y el servidor
+  // sigue exigiéndolas antes de publicar la liguilla.
+  function lgReminderCycle(){
+    const c = planStateSlug === SLUG && planState && planState.tournament ? planState.tournament.cycle : null;
+    return Number.isSafeInteger(c) && c > 0 ? c : null;
+  }
   function lgReminderDismissKey(){
-    const epoch = meta && Number.isSafeInteger(meta.tournamentEpoch) ? meta.tournamentEpoch : 0;
-    return "qracks_lg_reminder_dismissed_" + (SLUG || "root") + "_" + epoch;
+    const cycle = lgReminderCycle();
+    return cycle == null ? null : "qracks_lg_reminder_dismissed_" + (SLUG || "root") + "_c" + cycle;
   }
   function lgReminderDismissed(){
-    try{ return window.localStorage.getItem(lgReminderDismissKey()) === "1"; }
+    const key = lgReminderDismissKey();
+    if(!key) return false;
+    try{ return window.localStorage.getItem(key) === "1"; }
     catch(e){ return false; } // sin almacenamiento se sigue mostrando: el descarte no se puede recordar
   }
   function dismissLgReminder(){
-    try{ window.localStorage.setItem(lgReminderDismissKey(), "1"); }catch(e){}
+    const key = lgReminderDismissKey();
+    if(!key) return;
+    try{ window.localStorage.setItem(key, "1"); }catch(e){}
+  }
+  // Antes de pintar: el ciclo del torneo sale del plan (sólo si el
+  // recordatorio aplica; lo normal es que ya esté en memoria).
+  async function prepareLiguillaReminder(){
+    if(!liguillaReminderDue()) return;
+    try{ await loadPlan(); }catch(e){}
   }
   function liguillaReminderHtml(){
     if(!liguillaReminderDue() || lgReminderDismissed()) return "";
@@ -13231,6 +13248,8 @@
     const lgTopCardsHtml = !lgAvailable() ? lgStagedHtml() : (renderAdminRondas._org ? lgOrganizerHtml(lgOrganizerPlan())
       : (lgDrafts_rounds().length ? `<div class="card"><div class="eyebrow">Liguilla</div><p class="muted">Organiza qué partidos van en cada jornada borrador (ida, vuelta) antes de publicar. Sólo borradores: nada publicado se mueve.</p><button class="btn btn-ghost btn-sm" id="qz-lg-organize">Organizar partidos</button></div>` : ``))
       + lgStagedHtml();
+    await prepareLiguillaReminder();
+    if(!body.isConnected) return;
     body.innerHTML = `
       ${liguillaReminderHtml()}
       ${createCardHtml}
