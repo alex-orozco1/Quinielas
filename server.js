@@ -1408,6 +1408,14 @@ function mergeProtectedMetaFields(oldValue, newValue, authTier, roundsWrite, opt
   // y con registro de quién, cuándo y de qué a qué. Un guardado general de la
   // meta, de cualquier nivel, conserva siempre las guardadas: una pestaña
   // abierta antes no las revierte ni las borra en silencio.
+  // Lo que traía la escritura se conserva aparte: al publicar la primera
+  // jornada de liguilla, el candado sólo se fija si quien publica veía las
+  // reglas guardadas (applyLiguillaWrite, `seenRules`).
+  const seenLiguillaRules = merged.settings && "liguilla" in merged.settings
+    ? JSON.parse(JSON.stringify(merged.settings.liguilla)) : undefined;
+  const storedLiguillaRules = oldSettings && "liguilla" in oldSettings ? oldSettings.liguilla : undefined;
+  // Se avisa (no se aplica) cuando la escritura traía otras reglas.
+  const liguillaRulesKept = seenLiguillaRules !== undefined && !liguillaScoringModule.sameRules(seenLiguillaRules, storedLiguillaRules);
   if (oldSettings && "liguilla" in oldSettings) merged.settings.liguilla = JSON.parse(JSON.stringify(oldSettings.liguilla));
   else delete merged.settings.liguilla;
 
@@ -1507,7 +1515,7 @@ function mergeProtectedMetaFields(oldValue, newValue, authTier, roundsWrite, opt
   // parciales sólo con estado explícito. Antes de sellar la revisión, para
   // que la copia de reglas que pone el servidor forme parte de ella.
   const liguilla = liguillaRules.applyLiguillaWrite({
-    oldValue, merged,
+    oldValue, merged, seenRules: seenLiguillaRules,
     scopeId: opts && opts.liguillaScopeId,
     nowIso: (opts && opts.nowIso) || new Date().toISOString(),
   });
@@ -1531,6 +1539,7 @@ function mergeProtectedMetaFields(oldValue, newValue, authTier, roundsWrite, opt
     ownerPasswordTooShort,
     canChangeOwnerPassword: canChangeOwnerFields,
     liguillaRefused: liguilla.ok ? null : liguilla,
+    liguillaRulesKept,
   };
 }
 
@@ -2471,6 +2480,7 @@ app.post("/api/kv/:key", async (req, res) => {
           // Onboarding B: this write tried to change the name, the entry fee
           // or the points without the admin password; the stored ones stayed.
           ruleFieldsKept: metaMerge.ruleFieldsKept,
+          liguillaRulesKept: metaMerge.liguillaRulesKept,
           // HOTFIX-001. The board's server-owned revision, so this tab's NEXT
           // save is judged against the state it just created instead of the
           // one it had loaded. Without it a tab would conflict with itself
@@ -6452,7 +6462,8 @@ app.post("/api/platform/quinielas/:slug/settings", async (req, res) => {
 //
 // Cualquier ADMIN VIGENTE de ESTA quiniela, con su propio acceso: la
 // contraseña de administrador, su sesión de admin o su PIN de admin (atado a
-// su participante). No hace falta ser el creador. Un admin revocado, un
+// su participante). No hace falta ser el creador. También el nivel
+// plataforma, como en el resto de la meta. Un admin revocado, un
 // participante, otra quiniela o nada: 403 liguilla_admin_required.
 //
 // Antes de que la liguilla quede fija (sin candado en el torneo en curso):
@@ -6500,7 +6511,13 @@ app.post("/api/quinielas/:slug/liguilla/rules", rateLimit("liguilla-rules"), asy
       await client.query("ROLLBACK");
       return res.status(404).json({ error: "not_found" });
     }
-    const actor = liguillaRulesActor(req, slug, value);
+    let actor = liguillaRulesActor(req, slug, value);
+    // El nivel plataforma conserva lo que ya podía hacer (antes, por el
+    // guardado general de la meta): queda registrado como tal.
+    const platformAuth = req.get("x-qracks-platform-auth") || "";
+    if (!actor && platformAuth && checkPlatformCredential(req, platformAuth, await getPlatformHash())) {
+      actor = { participantId: null, via: "platform" };
+    }
     if (!actor) {
       await client.query("ROLLBACK");
       if (sendIfCredentialThrottled(req, res)) return;

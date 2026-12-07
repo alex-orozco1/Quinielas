@@ -8,7 +8,7 @@
 //     node --test test/liguillaAdminRules.integration.test.js
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { itest, setup, teardown, dbQuery, call, kvPath, quiniela: quinielaBase, Browser, freshIp } = require("./helpers/realServer");
+const { itest, setup, teardown, dbQuery, call, kvPath, quiniela: quinielaBase, Browser, freshIp, PLATFORM_PASSWORD } = require("./helpers/realServer");
 const L = require("../liguillaScoring");
 
 const quiniela = (tag, opts) => quinielaBase(tag, { league: "4350", ...(opts || {}) });
@@ -179,6 +179,42 @@ test.describe("liguilla: cualquier admin configura y corrige (servidor real)", (
       assert.ok(L.sameRules(lost.body.current, won.body.rules), etapa + ": el que pierde ve las vigentes");
       assert.ok(L.sameRules((await stored(q)).settings.liguilla, won.body.rules), etapa);
     }
+  });
+
+  itest("publicar con reglas viejas a la vista: si otro admin las cambió en medio, no se publica ni se fija nada (409); con las vigentes, sí", async () => {
+    const q = await grupo("pubviejas");
+    assert.equal((await rules(q, pin(q.ana), { expected: null, rules: R(1, 0) })).status, 200);   // X: sólo resultado
+    const pestañaAna = await read(q);                                                              // Ana ve X
+    assert.equal((await rules(q, pin(q.beto), { expected: R(1, 0), rules: R(1, 2) })).status, 200); // Beto cambia a Y (marcador)
+    pestañaAna.rounds.find((r) => r.id === "ida").published = true;
+    pestañaAna.roundsRevision = (await read(q)).roundsRevision;                                    // el tablero no es lo que cambió
+    const pub = await write(q, pestañaAna, pin(q.ana));
+    assert.deepEqual(errOf(pub), [409, "liguilla_rules_changed"], JSON.stringify(pub.body));
+    assert.ok(L.sameRules(pub.body.current, R(1, 2)), "trae las vigentes");
+    let st = await stored(q);
+    assert.equal(st.rounds.find((r) => r.id === "ida").published, false, "no se publicó");
+    assert.equal(st.liguillaLocks, undefined, "no se fijó nada");
+    // Con las vigentes a la vista, se publica y se fija Y.
+    const fresca = await read(q);
+    fresca.rounds.find((r) => r.id === "ida").published = true;
+    assert.equal((await write(q, fresca, pin(q.ana))).status, 200);
+    st = await stored(q);
+    assert.ok(L.sameRules(st.liguillaLocks[0].rules, R(1, 2)));
+  });
+
+  itest("guardado general con otras reglas: no las aplica y lo avisa (liguillaRulesKept); la plataforma sí las configura por su ruta", async () => {
+    const q = await grupo("avisa");
+    assert.equal((await rules(q, pin(q.ana), { expected: null, rules: R(1, 0) })).status, 200);
+    const v = await read(q);
+    v.settings.liguilla = { capture: "score", resultPoints: 5, exactBonus: 5 };
+    const w = await write(q, v);
+    assert.deepEqual([w.status, w.body.liguillaRulesKept], [200, true], JSON.stringify(w.body));
+    assert.ok(L.sameRules((await stored(q)).settings.liguilla, R(1, 0)));
+    const igual = await write(q, await read(q));
+    assert.equal(igual.body.liguillaRulesKept, false, "sin cambio, sin aviso");
+    const plat = await rules(q, { "X-Qracks-Platform-Auth": PLATFORM_PASSWORD }, { expected: R(1, 0), rules: R(2, 0) });
+    assert.deepEqual([plat.status, plat.body.mode], [200, "configure"], JSON.stringify(plat.body));
+    assert.deepEqual((await stored(q)).liguillaRulesHistory.at(-1).by, { via: "platform" });
   });
 
   itest("rechazos: reglas inválidas, iguales, cambio de forma tras publicar y fuera de Liga MX → nada cambia", async () => {

@@ -10184,7 +10184,8 @@
     const last = hist.length ? hist[hist.length - 1] : null;
     if(!last || !last.at) return ``;
     const who = last.by && last.by.participantId != null ? (meta.participants || []).find(p => p.id === last.by.participantId) : null;
-    const name = who ? who.name : (last.by && last.by.via === "admin_password" ? "con la contraseña de administrador" : "un administrador");
+    const via = last.by && last.by.via;
+    const name = who ? who.name : (via === "admin_password" ? "con la contraseña de administrador" : via === "platform" ? "la plataforma" : "un administrador");
     const what = last.kind === "configure" ? "Última configuración" : "Última corrección";
     return `<p class="muted qz-tight" id="qz-r-lg-last">${esc(what)}: ${esc(name)} · ${esc(fmtWhenTz(last.at))}${last.from ? ` · antes ${esc(lgRulesSummary(last.from))}` : ``}</p>`;
   }
@@ -10509,6 +10510,16 @@
   // ---- admin: publicar una jornada de liguilla -------------------------------
   // Un solo flujo: sin reglas, se configuran primero; con reglas y sin
   // candado, se confirma que quedan fijas. El servidor revisa lo mismo.
+  // Al publicar la primera jornada de liguilla, las reglas que se fijan son las
+  // que quien publica vio y confirmó. Si otro admin las cambió en medio, el
+  // servidor no publica nada (409 liguilla_rules_changed): se traen las
+  // vigentes y se avisa, para volver a confirmar con ellas.
+  async function lgRulesChangedOnPublish(){
+    await refreshMetaForLiguilla();
+    await renderAdmin(document.getElementById("qz-main"));
+    const now = lgConfigRules();
+    toast(`Otro administrador cambió las reglas de liguilla antes de publicar: no se publicó nada.${now ? " Ahora son: " + lgRulesSummary(now) + "." : ""} Revísalas y vuelve a publicar.`, 9000);
+  }
   async function lgPublishGate(round){
     if(!isLg(round)) return true;
     // Fuera de Liga MX no se publica liguilla (el servidor tampoco lo acepta):
@@ -13432,6 +13443,7 @@
           if(!result.reconciled) round.published = false; // roll back the in-memory flip on failure
           btn.disabled = false;
           if(result.error === "plan_lifecycle_limit_reached") showPlanBlock(result);
+          else if(result.error === "liguilla_rules_changed") await lgRulesChangedOnPublish();
           else if(result.error === "admin_password_required"){
             meta.ownerPasswordSet = false;
             await gateFirstPublish(rowEl, "after");
@@ -13625,6 +13637,7 @@
           await gateFirstPublish(publishRow, "before");
           return;
         }
+        if(result.error === "liguilla_rules_changed"){ await lgRulesChangedOnPublish(); return; }
         // MON-002B: a real paywall, built from the server's own refusal,
         // instead of a toast that named a number and offered no way forward.
         showPlanBlock(result);

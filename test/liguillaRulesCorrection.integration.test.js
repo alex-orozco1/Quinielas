@@ -130,7 +130,7 @@ test.describe("HOTFIX · corregir la puntuación de liguilla", () => {
     assert.deepEqual((await stored(q)).rounds.find((x) => x.id === "semi").scoring, NEW);
   });
 
-  itest("permisos: sin credencial, PIN de participante, contraseña equivocada y nivel plataforma → 403 y nada cambia; la quiniela que no existe, 404", async () => {
+  itest("permisos: sin credencial, PIN de participante y contraseñas equivocadas → 403 y nada cambia; la quiniela que no existe, 404", async () => {
     const q = await escenario("perm", { results: false });
     const antes = JSON.stringify(await stored(q));
     const body = { expected: EXP, rules: { resultPoints: 2, exactBonus: 1 } };
@@ -140,7 +140,7 @@ test.describe("HOTFIX · corregir la puntuación de liguilla", () => {
       ["sólo la cookie del participante", {}, { cookie: q.betoPhone.cookie }],
       ["PIN de la creadora sin decir de quién es", { "X-Qracks-Auth": q.ana.pin }, {}],
       ["contraseña equivocada", { "X-Qracks-Auth": "no-es-" + q.owner }, {}],
-      ["contraseña de plataforma", { "X-Qracks-Platform-Auth": "solo-local-prueba" }, {}],
+      ["contraseña de plataforma equivocada", { "X-Qracks-Platform-Auth": "no-es-la-de-plataforma" }, {}],
     ];
     for (const [name, headers, extra] of intentos) {
       const r = await correct(q, headers, body, extra);
