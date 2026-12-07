@@ -10482,7 +10482,16 @@
     container.querySelectorAll("[data-lg-remind-later]").forEach(b => b.addEventListener("click", () => {
       dismissLgReminder();
       const line = b.closest(".qz-lg-remind");
+      // El foco no se pierde al quitar la línea: pasa al siguiente elemento
+      // enfocable de la pantalla (o al contenedor), sin mover la vista.
+      const next = line && line.parentElement
+        ? [...line.parentElement.querySelectorAll("button, a[href], input, select, textarea, [tabindex]")]
+            .find(el => !line.contains(el) && (line.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))
+        : null;
       if(line) line.remove();
+      const target = next || container;
+      if(target === container && !container.hasAttribute("tabindex")) container.setAttribute("tabindex", "-1");
+      if(target && target.focus) target.focus({ preventScroll: true });
       toast("Listo, no te lo recordamos en este torneo. Puedes configurar la liguilla cuando quieras en Admin → Tus reglas.", 6000);
     }));
   }

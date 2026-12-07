@@ -167,3 +167,10 @@ test("recordatorio: «Ahora no» no toca reglas ni el servidor; el acceso desde 
   assert.ok(!/save|api|fetch|liguilla\s*=/.test(later.replace(/Admin → Tus reglas/, "")), "sólo recuerda el descarte en el navegador");
   assert.ok(html.includes("function reglasLiguillaCardHtml(st, unlocked, noPasswordYet)"), "la tarjeta de Tus reglas sigue");
 });
+
+test("recordatorio: tras «Ahora no» el foco pasa al siguiente elemento de la pantalla, sin mover la vista", () => {
+  const wire = fn("function wireLiguillaReminder(container)");
+  const later = wire.slice(wire.indexOf("[data-lg-remind-later]"));
+  assert.ok(later.indexOf("const next =") < later.indexOf("line.remove()"), "se busca antes de quitar la línea");
+  assert.ok(later.includes("target.focus({ preventScroll: true })"));
+});
