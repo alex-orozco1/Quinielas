@@ -10349,7 +10349,9 @@
     const back = document.getElementById("qz-r-lg-back");
     if(back) back.addEventListener("click", () => { adminSubTab = "rondas"; renderAdmin(document.getElementById("qz-main")); });
     const bonOn = document.getElementById("qz-r-lg-bon-on");
-    if(bonOn) bonOn.addEventListener("change", () => { st.bonusOn = bonOn.checked; repaint(); const e = document.getElementById("qz-r-lg-bon-on"); if(e) e.focus(); });
+    // Activar o desactivar el bono sólo repinta ESTA tarjeta: lo escrito sin
+    // guardar en las demás tarjetas de Tus reglas se queda, y no se guarda nada.
+    if(bonOn) bonOn.addEventListener("change", () => { st.bonusOn = bonOn.checked; repaintCard("qz-r-lg-bon-on"); });
     const live = (id, key) => {
       const inp = document.getElementById(id);
       if(!inp) return;
