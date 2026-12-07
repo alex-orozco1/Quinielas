@@ -15,6 +15,8 @@
 
 ---
 
+> This is the long-form English overview. The main [README.md](README.md) is the project's front page, and the detailed, up-to-date documentation (in Spanish) starts at **[docs/README.md](docs/README.md)**. Each section below links to where its details now live. Checked against `main` `9982f6d`.
+
 ## About QRACKS
 
 QRACKS is a lightweight web platform for running sports prediction pools with friends, coworkers, or private communities.
@@ -49,16 +51,22 @@ The product started as a Liga MX pool for one group of friends and evolved into 
 - Publish results and update the leaderboard
 - Add, rename, remove, and manage participants
 - Reset participant PINs
-- Configure the pool, league, season, and entry fee
-- Close a tournament while preserving its final standings and champion
+- Configure the pool, league, season, and entry fee (the server protects name, entry fee and points behind the administrator password; older pools created without one are the exception, see [access rules](docs/flujos/acceso.md#6-límites-y-reglas-que-protege-el-servidor))
+- Configure liguilla scoring rules (Liga MX only)
+- Close a tournament while preserving its final standings and champion, or start a new one
+- Upgrade the pool to the paid Plus plan for larger groups and more matchdays
+
+Details: [matchdays and tournaments](docs/flujos/jornadas.md), [predictions and scoring](docs/flujos/pronosticos.md), [plans](docs/flujos/planes.md).
 
 ### Platform operations
 
 - Review all pools from a private platform dashboard
 - Inspect pool status and activity
 - Manage pool information
-- Track payment and exemption status
-- Configure global operating settings
+- Review plans, entitlements (Free, Plus, special grants) and Stripe payments
+- Configure global operating settings, including plan prices and limits
+
+Details: [payments](docs/flujos/pagos.md) and [operations](docs/OPERATIONS.md).
 
 ## How it works
 
@@ -88,10 +96,13 @@ QRACKS includes safeguards designed for private social pools:
 - Open predictions are hidden from other participants
 - Administrators can see who submitted without seeing their picks
 - Deadlines are validated by the server
-- Draft results are not exposed to participants
+- Draft results of current matchdays are not sent to participants
 - Incomplete results cannot be published
 - Resetting a participant PIN invalidates previous sessions
-- The platform does not hold or distribute prize money
+- Repeated failed PIN and password attempts are limited
+- QRACKS charges only for software (the optional Plus plan); it does not hold or distribute prize money, and cards are never stored by QRACKS
+
+Who sees what, and which rules the server enforces: [access](docs/flujos/acceso.md) and [predictions](docs/flujos/pronosticos.md#2-quién-ve-qué).
 
 QRACKS is intended for friendly prediction pools. It should not be used as a high-security financial or gambling platform.
 
@@ -107,7 +118,7 @@ Automatic result suggestions and league-specific team selection currently suppor
 - Ligue 1
 - UEFA Champions League
 
-Organizers can still enter teams and results manually when needed.
+Organizers can still enter teams and results manually when needed. The liguilla (playoff) phase with its own scoring rules is available only for Liga MX.
 
 ## Tech stack
 
@@ -117,9 +128,10 @@ Organizers can still enter teams and results manually when needed.
 | Backend | Node.js, Express |
 | Database | PostgreSQL |
 | External data | TheSportsDB |
+| Payments | Stripe Checkout (Plus plan) |
 | Deployment | Render |
 
-The frontend is currently delivered as a single-page application from `public/index.html`, with views determined by the URL. The backend exposes the application API, enforces permissions and deadlines, and persists data in PostgreSQL.
+The frontend is currently delivered as a single-page application from `public/index.html`, with views determined by the URL. The backend (`server.js` plus domain modules) exposes the application API, enforces permissions, deadlines and plan limits, and persists data in PostgreSQL. Full description: [architecture](docs/ARQUITECTURA.md).
 
 ## Main routes
 
@@ -128,23 +140,29 @@ The frontend is currently delivered as a single-page application from `public/in
 | `/` | Public landing page |
 | `/crear` | Create a new pool |
 | `/q/:slug` | Open a specific pool |
+| `/a/:slug` | Open a pool straight into the administrator entry |
+| `/demo` | Interactive demo with sample data |
 | `/panel-plataforma` | Private platform dashboard |
+
+The API endpoints are listed in [architecture](docs/ARQUITECTURA.md#2-servidor-serverjs).
 
 ## Project structure
 
 ```text
 .
-├── public/
-│   ├── index.html
-│   ├── logo.svg
-│   ├── favicon.svg
-│   └── og-image.png
-├── server.js
+├── public/            # index.html (the whole UI), logos, images, robots.txt, sitemap.xml
+├── server.js          # Express server and API
+├── *.js               # domain modules: plans, liguilla, scoring, concurrency, sports data…
+├── test/              # node:test suites (unit and real-server with PostgreSQL)
+├── docs/              # documentation (Spanish), starting at docs/README.md
+├── scripts/           # helper scripts, including the secret check
 ├── package.json
 ├── package-lock.json
 ├── render.yaml
 └── README.md
 ```
+
+What each module does: [architecture §4](docs/ARQUITECTURA.md#4-módulos).
 
 ## Run locally
 
@@ -171,8 +189,8 @@ npm install
 3. Set the required environment variables.
 
 ```bash
-export DATABASE_URL="postgresql://user:password@localhost:5432/qracks"
-export PLATFORM_PASSWORD="replace-with-a-secure-password"
+export DATABASE_URL="postgresql://localhost:5432/qracks"
+export PLATFORM_PASSWORD="local-dev-only"
 ```
 
 4. Start the application.
@@ -183,7 +201,11 @@ npm start
 
 5. Open `http://localhost:3000`.
 
+Use a local database whose credentials come from your PostgreSQL setup (for example `PGUSER`/`PGPASSWORD` or `~/.pgpass`), never written into the URL or the repository. Keep `localhost` in the URL: it is how the server recognises local mode and turns off SSL and `Secure` cookies.
+
 The server intentionally refuses to start when either required environment variable is missing.
+
+Tests, time zones and local database setup: [development guide](docs/DESARROLLO.md).
 
 ## Deployment
 
@@ -202,8 +224,12 @@ Optional environment variables:
 |---|---|
 | `PORT` | Application port; defaults to `3000` |
 | `PG_POOL_MAX` | Maximum PostgreSQL connection pool size; defaults to `10` |
+| `THESPORTSDB_API_KEY` | Needed to import fixtures and fetch automatic results; manual entry works without it |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `PUBLIC_BASE_URL` | Payments for the Plus plan: set all three or none (none turns payments off; a partial set fails closed) |
 
 For hosted databases that require TLS, the server enables SSL automatically when the connection is not local.
+
+Secret values live only in the hosting environment, never in the repository. Full variable list, health checks, logs, rollback, database security and payment setup: [operations](docs/OPERATIONS.md).
 
 ## Current product focus
 
@@ -220,3 +246,5 @@ Broader monetization and multi-sport expansion will be evaluated separately.
 ## Status
 
 QRACKS is an actively developed independent product. The public application is available at [qracks.net](https://qracks.net).
+
+What is already in `main`, what is still open and what has not been verified in production: [status](docs/ESTADO.md).
