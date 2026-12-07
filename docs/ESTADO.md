@@ -1,6 +1,6 @@
 # Estado del trabajo en curso
 
-Actualizado el **1 de diciembre de 2026** contra `origin/main` en `9982f6ded5f39f0e267c07df16e7220ae3840e0d`. Este estado describe Git y los acuerdos de liberación; no certifica el commit desplegado actualmente en Render ni datos de producción.
+Actualizado el **7 de diciembre de 2026** contra `origin/main` en `eb83ac9efd18d3916914a32e3ad361e3eb5d8c8a`. Este estado describe Git y los acuerdos de liberación; no certifica datos de producción. El 7 de diciembre, tras fusionar #46 y #36, se comprobó en Render que el despliegue vigente era `eb83ac9` y que portada y demo cargaban; eso no se repite ni se infiere para fechas posteriores.
 
 ## Integrado en main
 
@@ -17,6 +17,8 @@ Actualizado el **1 de diciembre de 2026** contra `origin/main` en `9982f6ded5f39
 | Desglose de puntos y resultados claros | [#45](https://github.com/alex-orozco1/Quinielas/pull/45) | `8b03031` |
 | Corrección de puntuación de liguilla por el propietario | [#47](https://github.com/alex-orozco1/Quinielas/pull/47) | `d16c010` |
 | Liguilla nueva sólo en Liga MX | [#48](https://github.com/alex-orozco1/Quinielas/pull/48) | `9982f6d` |
+| Orientación de las primeras jornadas, menú ancho, Cancelar y recordatorio de liguilla | [#46](https://github.com/alex-orozco1/Quinielas/pull/46) (head `11f513f`) | `f5f7639` |
+| Documentación consolidada contra main | [#36](https://github.com/alex-orozco1/Quinielas/pull/36) (head `6cc900d`) | `eb83ac9` |
 
 Los PR conservan la evidencia de cada entrega. Las herramientas de migración D4 están integradas; su ejecución sobre datos de producción sigue pendiente de inventario, decisiones, respaldo y autorización.
 
@@ -24,9 +26,8 @@ Los PR conservan la evidencia de cada entrega. Las herramientas de migración D4
 
 | PR | Alcance | Estado |
 |---|---|---|
-| [#46](https://github.com/alex-orozco1/Quinielas/pull/46) | Orientación durante las primeras cuatro jornadas gestionadas de cada torneo, menú ancho, ayuda de puntos, Cancelar y recordatorio de liguilla | Abierto, sin fusionar ni publicar. `main` (`9982f6d`) ya se integró **dentro de la rama** (merge de main hacia la rama, `f9be7d2`), conservando #47 y #48; eso no es fusionar el PR. La evidencia sobre `d5d3c67` no certifica por sí sola la versión combinada: la revisión vale para el SHA revisado. |
-| [#36](https://github.com/alex-orozco1/Quinielas/pull/36) | Índice, arquitectura, flujos, desarrollo y operación | Esta actualización reconcilia la documentación de octubre con main actual. Sólo documentación; no cambia código, permisos, configuración ni datos. |
-| [#49](https://github.com/alex-orozco1/Quinielas/pull/49) | Reinicio de torneo y eliminación de pronósticos | En espera por decisión del dueño hasta el cierre de Liga MX. No se incorpora a #46 ni #36. Requiere además un respaldo real recuperable y autorización antes de producción. |
+| [#50](https://github.com/alex-orozco1/Quinielas/pull/50) | Cualquier administrador configura las reglas de liguilla y corrige su puntuación, con su propio acceso y auditoría ([flujos/acceso.md](flujos/acceso.md) §8) | Abierto, en revisión, sin fusionar ni publicar. |
+| [#49](https://github.com/alex-orozco1/Quinielas/pull/49) | Reinicio de torneo y eliminación de pronósticos | En espera por decisión del dueño hasta el cierre de Liga MX. No se incorporó a #46 ni #36 ni se incorpora a #50. Requiere además un respaldo real recuperable y autorización antes de producción. |
 
 Dos operaciones distintas:
 
@@ -37,7 +38,7 @@ Preparar y probar un cambio no implica que ya esté publicado. Resolver el orden
 
 ## Entornos y límites de evidencia
 
-- **Producción:** no se consultaron en esta revisión credenciales, filas de Supabase ni la API de Render. No se infiere el deploy desde el último merge.
+- **Producción:** no se consultaron credenciales ni filas de Supabase. La API de Render sólo se consultó, en modo lectura, para verificar el despliegue de #46 y #36 el 7 de diciembre. No se infiere el deploy desde el último merge.
 - **Sandbox:** la configuración comprobada en octubre se conserva como referencia histórica en [OPERATIONS.md](OPERATIONS.md). Según el último reporte del dueño su base caducó y está suspendido; no se declara utilizable ni se autoriza reactivarlo o contratar recursos.
 - **Pruebas:** usar PostgreSQL local con datos sintéticos, según [DESARROLLO.md](DESARROLLO.md). No apuntar las pruebas a producción ni al sandbox.
 - **Preguntas antiguas y pagos:** una descripción de código no demuestra que se haya realizado la migración D4 o conciliado la compra live pendiente. Son operaciones separadas.
@@ -45,4 +46,4 @@ Preparar y probar un cambio no implica que ya esté publicado. Resolver el orden
 
 ## Trabajo de producto posterior
 
-El botón visible «Guardar pronósticos» para marcador exacto está solicitado y aprobado como pendiente de pulido. No está implementado por #36 ni forma parte del alcance original de #46. Mantiene el guardado automático y sólo debe confirmar escrituras aceptadas por el servidor. El resto del orden se mantiene en el backlog de producto del dueño; este documento no lo sustituye.
+El botón visible «Guardar pronósticos» para marcador exacto está solicitado y aprobado como pendiente de pulido. No está implementado: no lo incluyeron #36 ni #46 (ya fusionados) ni lo incluye #50. Mantiene el guardado automático y sólo debe confirmar escrituras aceptadas por el servidor. El resto del orden se mantiene en el backlog de producto del dueño; este documento no lo sustituye.
