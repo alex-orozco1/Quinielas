@@ -10273,6 +10273,20 @@
     if(err && ERROR_MESSAGES[err]) return ERROR_MESSAGES[err] + " No se cambió nada.";
     return "No se pudo guardar. No se cambió nada; intenta de nuevo.";
   }
+  // La tarjeta de liguilla vuelve a lo guardado vigente (lo que confirmó el
+  // servidor), en el MISMO estado que usa la pantalla (sin rehacer las demás).
+  function lgResetCardState(st){
+    st.fix = null;
+    Object.assign(st, lgFormFromSettings());
+    if(renderAdminReglas._state) renderAdminReglas._state.lg = st;
+  }
+  // ¿El admin está escribiendo en otra tarjeta? Entonces no se le quita el foco.
+  function lgFocusOutsideCard(){
+    const a = document.activeElement;
+    const t = document.getElementById("qz-r-lg-t");
+    const sec = t && t.closest("section");
+    return !!(a && a !== document.body && sec && !sec.contains(a));
+  }
   function wireReglasLiguilla(body, st, repaint, saveProtected){
     // Corregir la puntuación fijada: sólo se vuelve a pintar ESTA tarjeta, para
     // no perder lo escrito sin guardar en las demás tarjetas de Tus reglas.
@@ -10404,10 +10418,14 @@
       done();
       if(r.ok){
         // El aviso de éxito, sólo con lo que el servidor guardó de verdad.
+        // Sólo se vuelve a pintar ESTA tarjeta, con lo que confirmó el servidor:
+        // lo escrito sin guardar en las demás tarjetas (también lo tecleado
+        // mientras se guardaba) se queda en pantalla y no se guarda.
         await refreshMetaForLiguilla();
+        const typingElsewhere = lgFocusOutsideCard();
         const ret = renderAdminReglas._lgReturn;
-        renderAdminReglas._state.lg = null;
-        await repaint();
+        lgResetCardState(st);
+        repaintCard(typingElsewhere ? null : "qz-r-lg-save");
         toast("✅ Listo, las reglas de liguilla quedaron guardadas.", 5000);
         if(ret) toast(`Ahora puedes publicar ${ret.title} desde Jornadas.`, 5000);
         return;
@@ -10416,8 +10434,8 @@
         // Otro admin guardó (o publicó la liguilla) mientras tanto: se muestra
         // lo vigente y no se sobrescribe nada.
         await refreshMetaForLiguilla();
-        renderAdminReglas._state.lg = null;
-        await repaint();
+        lgResetCardState(st);
+        repaintCard(null);
         lgScrollToCard();
         const msg = r.error === "liguilla_rules_locked"
           ? "La liguilla ya se publicó y sus reglas quedaron fijas mientras tanto. Ya ves las vigentes; si hace falta, corrige los puntos. No se cambió nada."
