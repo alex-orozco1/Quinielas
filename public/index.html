@@ -12245,6 +12245,18 @@
   }
   // opts.quick: a repaint of this same screen (no «Cargando…», no reload of
   // the picks it already has).
+  // Los campos de la penalización (o el aviso de «Apagada»). El interruptor sólo
+  // vuelve a pintar esta parte: lo escrito sin guardar en las demás tarjetas se
+  // queda. Sin cambios respecto a como se pintaba dentro de Tus reglas.
+  function reglasPenaltyFieldsHtml(pen){
+    return pen.enabled ? `
+              <div class="row2 qz-row-narrow">
+                <div class="field"><label for="qz-r-pen-points">Puntos que se restan por jornada</label><input type="text" inputmode="numeric" id="qz-r-pen-points" value="${esc(pen.points)}" autocomplete="off"></div>
+                <div class="field"><label for="qz-r-pen-start">Empieza en la jornada</label><input type="text" inputmode="numeric" id="qz-r-pen-start" value="${esc(pen.start)}" placeholder="Ej. ${esc(nextRoundNumber())}" autocomplete="off"></div>
+              </div>
+              <p class="muted qz-tight">Si esa persona te paga y la marcas como «Pagó», ya no se le restan puntos en las jornadas siguientes. Lo que ya se le restó se queda.</p>
+            ` : `<p class="muted qz-tight">Apagada: no se resta nada por no pagar.</p>`;
+  }
   async function renderAdminReglas(body, opts){
     if(!(opts && opts.quick)){
       body.innerHTML = `<div class="card"><p class="muted" role="status">Cargando…</p></div>`;
@@ -12336,13 +12348,7 @@
               </div>
               <button type="button" class="qz-switch" role="switch" aria-checked="${st.pen.enabled ? "true" : "false"}" aria-labelledby="qz-r-pen-t" id="qz-r-pen-sw"><span></span></button>
             </div>
-            ${st.pen.enabled ? `
-              <div class="row2 qz-row-narrow">
-                <div class="field"><label for="qz-r-pen-points">Puntos que se restan por jornada</label><input type="text" inputmode="numeric" id="qz-r-pen-points" value="${esc(st.pen.points)}" autocomplete="off"></div>
-                <div class="field"><label for="qz-r-pen-start">Empieza en la jornada</label><input type="text" inputmode="numeric" id="qz-r-pen-start" value="${esc(st.pen.start)}" placeholder="Ej. ${esc(nextRoundNumber())}" autocomplete="off"></div>
-              </div>
-              <p class="muted qz-tight">Si esa persona te paga y la marcas como «Pagó», ya no se le restan puntos en las jornadas siguientes. Lo que ya se le restó se queda.</p>
-            ` : `<p class="muted qz-tight">Apagada: no se resta nada por no pagar.</p>`}
+            <div id="qz-r-pen-fields" style="display:contents">${reglasPenaltyFieldsHtml(st.pen)}</div>
             <p class="qz-field-error" id="qz-r-pen-err" role="alert" hidden></p>
             <button class="btn btn-primary" id="qz-r-pen-save" ${st.pen.enabled === !!penalty.enabled && !st.pen.enabled ? "hidden" : ""}>Guardar penalización</button>
           </section>
@@ -12465,7 +12471,15 @@
       if(pp) st.pen.points = pp.value;
       if(ps) st.pen.start = ps.value;
       st.pen.enabled = !st.pen.enabled;
-      repaint();
+      // Sólo la tarjeta de penalización: el interruptor, sus campos (con lo que
+      // ya se había escrito) y el botón. No guarda nada; el foco se queda aquí.
+      penSw.setAttribute("aria-checked", st.pen.enabled ? "true" : "false");
+      const box = document.getElementById("qz-r-pen-fields");
+      if(!box){ repaint(); return; }
+      box.innerHTML = reglasPenaltyFieldsHtml(st.pen);
+      setupFieldError("qz-r-pen-err", "");
+      const saveBtn = document.getElementById("qz-r-pen-save");
+      if(saveBtn) saveBtn.hidden = st.pen.enabled === !!(meta.paymentPenalty || {}).enabled && !st.pen.enabled;
     });
     document.getElementById("qz-r-pen-save").addEventListener("click", async (e) => {
       // Read first: once something was awaited (the confirmation), currentTarget is null.
