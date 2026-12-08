@@ -129,6 +129,17 @@ test("«Cancelar» de liguilla: vuelve a lo guardado vigente, sin guardar, publi
   assert.match(cancel, /La liguilla sigue sin configurar\./);
 });
 
+test("bono por marcador exacto: activarlo o desactivarlo sólo repinta la tarjeta de liguilla (no se pierde lo escrito en las demás)", () => {
+  const wire = fn("function wireReglasLiguilla(body, st, repaint, saveProtected)");
+  const start = wire.indexOf('const bonOn = document.getElementById("qz-r-lg-bon-on");');
+  assert.ok(start >= 0, "existe la casilla del bono");
+  const bon = wire.slice(start, wire.indexOf("const live = ", start));
+  assert.match(bon, /st\.bonusOn = bonOn\.checked;/, "guarda la elección en el estado de la tarjeta");
+  assert.match(bon, /repaintCard\("qz-r-lg-bon-on"\)/, "sólo repinta su tarjeta y deja el foco en la casilla");
+  assert.doesNotMatch(bon, /\brepaint\(\)/, "no repinta toda la pantalla «Tus reglas»");
+  assert.doesNotMatch(bon, /saveProtected\(|setMeta|getMeta/, "cambiar la casilla no guarda ni lee nada");
+});
+
 test("recordatorio: «Ahora no» lo oculta en ESTA quiniela y ESTE torneo (ciclo del servidor), en este navegador; vuelve en el torneo siguiente o en otra quiniela", () => {
   const storage = fakeStorage();
   const base = { league: "4350", rounds: [R(15)], storage };
