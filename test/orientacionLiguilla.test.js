@@ -140,6 +140,39 @@ test("bono por marcador exacto: activarlo o desactivarlo sólo repinta la tarjet
   assert.doesNotMatch(bon, /saveProtected\(|setMeta|getMeta/, "cambiar la casilla no guarda ni lee nada");
 });
 
+test("guardar las reglas de liguilla (éxito o 409) sólo repinta su tarjeta: lo escrito sin guardar en las demás se queda", () => {
+  const wire = fn("function wireReglasLiguilla(body, st, repaint, saveProtected)");
+  const start = wire.indexOf('const save = document.getElementById("qz-r-lg-save");');
+  assert.ok(start >= 0, "existe «Guardar reglas de liguilla»");
+  const save = wire.slice(start);
+  const ok = save.slice(save.indexOf("if(r.ok){"), save.indexOf('if(r.error === "liguilla_rules_changed"'));
+  const conflict = save.slice(save.indexOf('if(r.error === "liguilla_rules_changed"'), save.indexOf('if(r.error === "liguilla_admin_required")'));
+  for (const [name, part] of [["éxito", ok], ["409", conflict]]) {
+    assert.ok(part.length > 0, name);
+    assert.match(part, /await refreshMetaForLiguilla\(\);[\s\S]*lgResetCardState\(st\);[\s\S]*repaintCard\(/, name + ": lee lo confirmado por el servidor y sólo repinta la tarjeta");
+    assert.doesNotMatch(part, /\brepaint\(\)|_state\.lg = null/, name + ": no repinta toda «Tus reglas»");
+    assert.doesNotMatch(part, /saveProtected\(|setMeta/, name + ": no guarda las demás tarjetas");
+  }
+  assert.match(ok, /toast\("✅ Listo, las reglas de liguilla quedaron guardadas\.", 5000\);/, "se conserva el aviso de éxito");
+  assert.match(ok, /if\(ret\) toast\(`Ahora puedes publicar \$\{ret\.title\} desde Jornadas\.`/, "y el de volver a Jornadas");
+  assert.match(conflict, /setupFieldError\("qz-r-lg-err", msg\);\s*toast\(msg, 7000\);/, "se conserva el aviso del 409");
+  assert.match(ok, /lgFocusOutsideCard\(\)/, "no le quita el foco a quien sigue escribiendo en otra tarjeta");
+});
+
+test("lgResetCardState: la tarjeta vuelve a lo guardado vigente en el mismo objeto de estado de la pantalla", () => {
+  const renderAdminReglas = { _state: { form: "f", pen: "p", lg: { resultPts: "9" } } };
+  const settings = { resultPoints: 4, exactBonus: 2 };
+  const make = new Function("renderAdminReglas", "lgConfigRules",
+    fn("function lgFormFromSettings()") + "\n" + fn("function lgResetCardState(st)") + "\nreturn lgResetCardState;");
+  const reset = make(renderAdminReglas, () => settings);
+  const st = { resultPts: "7", bonusOn: false, bonusPts: "1", fix: { resultPts: "3" } };
+  reset(st);
+  assert.deepEqual(st, { resultPts: "4", bonusOn: true, bonusPts: "2", fix: null });
+  assert.equal(renderAdminReglas._state.lg, st, "la pantalla usa el mismo estado");
+  assert.equal(renderAdminReglas._state.form, "f", "no toca el estado de las demás tarjetas");
+  assert.equal(renderAdminReglas._state.pen, "p");
+});
+
 test("recordatorio: «Ahora no» lo oculta en ESTA quiniela y ESTE torneo (ciclo del servidor), en este navegador; vuelve en el torneo siguiente o en otra quiniela", () => {
   const storage = fakeStorage();
   const base = { league: "4350", rounds: [R(15)], storage };
