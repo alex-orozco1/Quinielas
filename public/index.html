@@ -12563,7 +12563,17 @@
     });
     // Questions.
     const newBtn = document.getElementById("qz-rb-new");
-    if(newBtn) newBtn.addEventListener("click", () => { st.form = { id: null, template: "", text: "", scope: "", points: "", closes: "" }; repaint(); });
+    // Abrir el formulario sólo cambia la sección de preguntas extra (el botón
+    // por el formulario): lo escrito sin guardar en las demás tarjetas se queda
+    // y no se guarda nada. El foco va al primer control editable.
+    if(newBtn) newBtn.addEventListener("click", () => {
+      st.form = { id: null, template: "", text: "", scope: "", points: "", closes: "" };
+      if(!newBtn.isConnected){ repaint(); return; }
+      newBtn.outerHTML = reglasBetFormHtml(st.form);
+      wireBetForm();
+      const first = document.querySelector("#qz-rb-form select:not([disabled]), #qz-rb-form input:not([disabled])");
+      if(first) first.focus();
+    });
     // El formulario se pinta al final de la lista: al abrirlo con «Editar» se
     // lleva a la vista, debajo del menú fijo, y el foco va a «Pregunta» (o al
     // primer campo editable si es una pregunta de plantilla), para que no
@@ -12622,6 +12632,10 @@
       repaint();
       showReglasForm();
     }));
+    // Los controles del formulario de pregunta (si está abierto). Se conectan al
+    // pintar la pantalla y al abrir el formulario con «+ Añadir otra pregunta».
+    // (El cuerpo conserva su sangría original para no mover su historial.)
+    const wireBetForm = () => {
     const tplSel = document.getElementById("qz-rb-tpl");
     if(tplSel) tplSel.addEventListener("change", () => {
       const t = extraTemplate(tplSel.value);
@@ -12774,6 +12788,8 @@
       toast(editingBet ? "✅ Listo, la pregunta quedó actualizada." : "✅ Listo, la pregunta quedó guardada.");
       repaint();
     });
+    };
+    wireBetForm();
     // Reintento de las respuestas sin cargar: sólo lee; al cargar, la tarjeta
     // vuelve con sus conteos verdaderos y el foco va a su «Quitar».
     body.querySelectorAll("[data-rb-retry]").forEach(btn => btn.addEventListener("click", () => {
