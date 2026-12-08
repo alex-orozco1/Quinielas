@@ -12257,6 +12257,10 @@
               <p class="muted qz-tight">Si esa persona te paga y la marcas como «Pagó», ya no se le restan puntos en las jornadas siguientes. Lo que ya se le restó se queda.</p>
             ` : `<p class="muted qz-tight">Apagada: no se resta nada por no pagar.</p>`;
   }
+  // El formulario de la penalización a partir de lo guardado.
+  function penFormFromPenalty(penalty){
+    return { enabled: !!penalty.enabled, start: penalty.startsAtRound != null ? String(penalty.startsAtRound) : "", points: String(penalty.pointsPerRound != null ? penalty.pointsPerRound : 1) };
+  }
   async function renderAdminReglas(body, opts){
     if(!(opts && opts.quick)){
       body.innerHTML = `<div class="card"><p class="muted" role="status">Cargando…</p></div>`;
@@ -12272,7 +12276,7 @@
     const points = s.pointsPerCorrectPick != null ? s.pointsPerCorrectPick : 1;
     const fee = typeof s.entryFee === "number" ? s.entryFee : 0;
     const penalty = meta.paymentPenalty || { enabled: false, startsAtRound: null, pointsPerRound: 1 };
-    if(!st.pen) st.pen = { enabled: !!penalty.enabled, start: penalty.startsAtRound != null ? String(penalty.startsAtRound) : "", points: String(penalty.pointsPerRound != null ? penalty.pointsPerRound : 1) };
+    if(!st.pen) st.pen = penFormFromPenalty(penalty);
     const noPasswordYet = needsAdminPasswordToPublish();
     const unlocked = ownerUnlocked || !!ownerPasswordCache;
     const bets = meta.customBets || [];
@@ -12481,9 +12485,32 @@
       const saveBtn = document.getElementById("qz-r-pen-save");
       if(saveBtn) saveBtn.hidden = st.pen.enabled === !!(meta.paymentPenalty || {}).enabled && !st.pen.enabled;
     });
+    // Después de guardar (o de cancelar el apagado) sólo se vuelve a pintar la
+    // tarjeta de penalización: lo escrito sin guardar en las demás tarjetas se
+    // queda, y no se guarda. Devuelve false si la tarjeta ya no está.
+    const paintPenaltyCard = () => {
+      const box = document.getElementById("qz-r-pen-fields");
+      const sw = document.getElementById("qz-r-pen-sw");
+      if(!box || !sw) return false;
+      sw.setAttribute("aria-checked", st.pen.enabled ? "true" : "false");
+      box.innerHTML = reglasPenaltyFieldsHtml(st.pen);
+      setupFieldError("qz-r-pen-err", "");
+      const saveBtn = document.getElementById("qz-r-pen-save");
+      if(saveBtn) saveBtn.hidden = st.pen.enabled === !!(meta.paymentPenalty || {}).enabled && !st.pen.enabled;
+      return true;
+    };
+    // ¿El admin está escribiendo en otra tarjeta? Entonces no se le quita el foco.
+    const penFocusOutsideCard = () => {
+      const a = document.activeElement;
+      const sw = document.getElementById("qz-r-pen-sw");
+      const sec = sw && sw.closest("section");
+      return !!(a && a !== document.body && sec && !sec.contains(a));
+    };
     document.getElementById("qz-r-pen-save").addEventListener("click", async (e) => {
       // Read first: once something was awaited (the confirmation), currentTarget is null.
       const btn = e.currentTarget;
+      // Lo guardado AHORA (la pantalla ya no se rehace tras cada guardado).
+      const penalty = meta.paymentPenalty || { enabled: false, startsAtRound: null, pointsPerRound: 1 };
       let next;
       if(st.pen.enabled){
         const pp = document.getElementById("qz-r-pen-points"), ps = document.getElementById("qz-r-pen-start");
@@ -12504,7 +12531,7 @@
           const ok = await qzConfirm("Hoy la penalización le resta " + total + " " + pointsWord(total) + " en total a " + effective.length + " " + (effective.length === 1 ? "persona" : "personas") + ". Si la apagas, dejas de restar puntos y esos descuentos dejan de contar en la tabla mientras esté apagada; quedan guardados y regresan si la vuelves a activar.",
             { title: "¿Apagar la penalización?", confirmLabel: "Apagar", cancelLabel: "Cancelar" });
           // Cancelled: nothing saved, and the switch shows what is stored again.
-          if(!ok){ st.pen.enabled = true; repaint(); return; }
+          if(!ok){ st.pen.enabled = true; if(!paintPenaltyCard()) repaint(); return; }
         }
         next = { ...penalty, enabled: false };
       }
@@ -12523,9 +12550,16 @@
         setupFieldError("qz-r-pen-err", humanizeError(result.error, result));
         return;
       }
-      st.pen = null;
+      // La tarjeta muestra lo que confirmó el servidor.
+      st.pen = penFormFromPenalty(meta.paymentPenalty || { enabled: false, startsAtRound: null, pointsPerRound: 1 });
+      const typingElsewhere = penFocusOutsideCard();
       toast(next.enabled ? "✅ Listo, la penalización quedó guardada." : "✅ Listo, la penalización quedó apagada.");
-      repaint();
+      if(!paintPenaltyCard()){ st.pen = null; repaint(); return; }
+      if(!typingElsewhere){
+        const saveBtn = document.getElementById("qz-r-pen-save");
+        const target = saveBtn && !saveBtn.hidden ? saveBtn : document.getElementById("qz-r-pen-sw");
+        if(target) target.focus({ preventScroll: true });
+      }
     });
     // Questions.
     const newBtn = document.getElementById("qz-rb-new");

@@ -35,7 +35,7 @@ test("R4 · apagar calcula lo que la penalización resta hoy (registro + jornada
   const off = save.slice(save.indexOf("} else {"), save.indexOf("next = { ...penalty, enabled: false };"));
   assert.ok(off.includes("const effective = meta.participants.map(p => penaltyPointsFor(p)).filter(x => x > 0);"),
     "el mismo cálculo que usa la tabla, sin escribir nada");
-  assert.ok(/if\(effective\.length\)\{[\s\S]*await qzConfirm\("Hoy la penalización le resta "[\s\S]*if\(!ok\)\{ st\.pen\.enabled = true; repaint\(\); return; \}/.test(off));
+  assert.ok(/if\(effective\.length\)\{[\s\S]*await qzConfirm\("Hoy la penalización le resta "[\s\S]*if\(!ok\)\{ st\.pen\.enabled = true; if\(!paintPenaltyCard\(\)\) repaint\(\); return; \}/.test(off));
   assert.ok(off.includes('title: "¿Apagar la penalización?", confirmLabel: "Apagar", cancelLabel: "Cancelar"'));
   // Nada se toca antes de la confirmación: ni el registro, ni la regla, ni el botón.
   const confirmAt = save.indexOf("await qzConfirm(");
@@ -451,7 +451,8 @@ test("R5 · Admin → Jornadas: la fila de cada jornada y sus botones bajan de l
 });
 
 test("Product QA · P3: Cancelar «Apagar» deja el interruptor como está guardado; la hoja no dice «antes del cierre» si ya cerró; «1 partido»; la Tabla no cablea un panel que ya no está", () => {
-  assert.ok(indexSrc.includes("if(!ok){ st.pen.enabled = true; repaint(); return; }"));
+  // Sólo se vuelve a pintar la tarjeta de penalización (lo escrito en las demás se queda).
+  assert.ok(indexSrc.includes("if(!ok){ st.pen.enabled = true; if(!paintPenaltyCard()) repaint(); return; }"));
   assert.ok(fn("function openInviteSheet(opts)").includes('${round && isRoundLocked(round) ? "Tus amigos podrán pronosticar cuando la jornada tenga un cierre nuevo." : "Invita a tus amigos para que entren y hagan sus pronósticos antes del cierre."}'));
   assert.ok(indexSrc.includes('${esc(r.matches.length)} ${r.matches.length === 1 ? "partido" : "partidos"} · ${statusLabel}'));
   const tabla = fn("async function renderTabla(main)");
