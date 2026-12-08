@@ -1,0 +1,69 @@
+// #56 · Tus reglas: crear una pregunta extra (plantilla, tipo, «Cancelar» y
+// guardar) sólo vuelve a pintar la sección de preguntas extra. Lo escrito sin
+// guardar en las demás tarjetas se queda. «Editar» y «Quitar» siguen como antes.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const html = fs.readFileSync(path.join(__dirname, "..", "public", "index.html"), "utf8");
+function fn(signature) {
+  const start = html.indexOf(signature);
+  assert.ok(start >= 0, "no encontré " + signature);
+  let depth = 0;
+  for (let i = html.indexOf("{", start); i < html.length; i++) {
+    if (html[i] === "{") depth++;
+    else if (html[i] === "}" && --depth === 0) return html.slice(start, i + 1);
+  }
+  throw new Error("sin cierre: " + signature);
+}
+const reglas = fn("async function renderAdminReglas(body, opts)");
+const between = (a, b) => { const i = reglas.indexOf(a); assert.ok(i >= 0, "no encontré " + a); const j = reglas.indexOf(b, i + a.length); assert.ok(j > i, "no encontré " + b); return reglas.slice(i, j); };
+
+test("repaintExtras: sólo cambia la sección de preguntas extra, la vuelve a conectar y respeta el foco de otra tarjeta", () => {
+  const r = between("const repaintExtras = (focus) => {", "\n    };");
+  assert.match(r, /const sec = t && t\.closest\("section"\);/);
+  assert.match(r, /sec\.outerHTML = extrasSectionHtml\(\);/, "sólo esa sección");
+  assert.match(r, /wireNewBtn\(\); wireBetEdit\(\); wireBetForm\(\); wireBetCards\(\);/, "con sus controles");
+  assert.match(r, /const typingElsewhere = .*!sec\.contains\(a\)/, "no le quita el foco a quien escribe en otra tarjeta");
+  assert.match(r, /if\(typingElsewhere \|\| !focus\) return;/);
+  assert.doesNotMatch(r.replace("if(!sec){ repaint(); return; }", ""), /\brepaint\(\)|setMeta|saveProtected\(/, "no redibuja todo ni guarda nada");
+  // La pantalla pinta la sección con la misma función.
+  assert.match(reglas, /\$\{extrasSectionHtml\(\)\}\s*\$\{gradeSectionHtml\(\)\}/);
+});
+
+test("plantilla, tipo y «Cancelar» de una pregunta nueva: sólo su sección, sin guardar", () => {
+  const tpl = between('if(tplSel) tplSel.addEventListener("change", () => {', "\n    });");
+  assert.match(tpl, /keepTyped\(\);[\s\S]*repaintExtras\("qz-rb-tpl"\);/, "conserva lo escrito y sólo repinta la sección");
+  assert.doesNotMatch(tpl, /\brepaint\(\)|setMeta/);
+  const scope = between("body.querySelectorAll('input[name=\"qz-rb-scope\"]')", "\n    }));");
+  assert.match(scope, /keepTyped\(\);/);
+  assert.match(scope, /if\(st\.form\.id\) repaint\(\); else repaintExtras\(/, "pregunta nueva: sólo la sección (editar, como antes)");
+  assert.doesNotMatch(scope, /setMeta/);
+  const cancel = between('if(cancelForm) cancelForm.addEventListener("click", () => {', "\n    });");
+  assert.match(cancel, /const isNew = !\(st\.form && st\.form\.id\);\s*st\.form = null;\s*if\(isNew\) repaintExtras\("qz-rb-new"\); else repaint\(\);/, "descarta sólo el borrador y el foco vuelve al botón");
+  assert.doesNotMatch(cancel, /setMeta|saveProtected\(/, "cancelar no guarda nada");
+});
+
+test("guardar una pregunta nueva: al confirmar el servidor sólo se actualiza la lista; si falla, el borrador se queda con el error", () => {
+  const save = between('if(saveForm) saveForm.addEventListener("click", async () => {', "\n    wireBetForm();");
+  assert.match(save, /const result = await setMetaWithError\(meta, \{ betsEdited: true \}\);/, "persiste como hoy");
+  assert.match(save, /if\(editingBet\) repaint\(\); else repaintAfterNewBet\(scope\);/, "nueva: sólo su sección (editar, como antes)");
+  const fail = save.slice(save.indexOf("if(!result.ok){"), save.indexOf("st.form = null;\n      toast(editingBet"));
+  assert.match(fail, /setupFieldError\("qz-rb-err"/, "el error dentro del formulario");
+  assert.doesNotMatch(fail.replace(/if\(result\.reconciled && [\s\S]*?\n        \}\n/, ""), /repaint|st\.form = null/, "sin conflicto, el borrador no se toca");
+  const after = between("const repaintAfterNewBet = (scope) => {", "\n    };");
+  assert.match(after, /repaintExtras\("qz-rb-new"\);/);
+  assert.match(after, /gradeSectionHtml\(\)[\s\S]*wireGrade\(\);/, "una del torneo aparece para calificar");
+  assert.match(after, /when\.innerHTML = whenJornadaHtml\(\); wireGoResults\(\);/, "una de jornada muestra «Ir a Resultados»");
+  assert.doesNotMatch(after, /\brepaint\(\)|setMeta/);
+});
+
+test("Editar y Quitar se conectan con la lista vigente (también tras añadir una pregunta) y siguen como antes", () => {
+  const edit = between("const wireBetEdit = () => {", "\n    wireBetEdit();");
+  assert.match(edit, /const bets = meta\.customBets \|\| \[\];/);
+  assert.match(edit, /repaint\(\);\s*showReglasForm\(\);/, "«Editar» sin cambios");
+  const cards = between("const wireBetCards = () => {", "\n    wireBetCards();");
+  assert.match(cards, /const bets = meta\.customBets \|\| \[\];/);
+  assert.match(cards, /toast\("✅ Listo, la pregunta se quitó\."\);\s*repaint\(\);/, "«Quitar» sin cambios");
+});
