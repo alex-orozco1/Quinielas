@@ -361,6 +361,10 @@
   #quiniela-root .lg-warn{ color:#7a5a12; font-weight:600; }
   #quiniela-root .lg-savebar{ margin:6px 0 10px; display:flex; flex-direction:column; gap:8px; }
   #quiniela-root .lg-savestate{ text-align:center; margin:0; }
+  #quiniela-root .qz-js{ margin-bottom:14px; padding:12px 14px; }
+  #quiniela-root .qz-js[hidden]{ display:none; }
+  #quiniela-root .qz-js-line{ margin:0; font-weight:600; }
+  #quiniela-root .qz-js-rank{ margin-top:4px; font-weight:500; color:var(--ink-soft); }
   #quiniela-root .lg-result{ display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:8px; align-items:center; font-weight:700; }
   #quiniela-root .lg-result > span:first-child{ text-align:right; overflow-wrap:anywhere; }
   #quiniela-root .lg-result > span:last-child{ overflow-wrap:anywhere; }
@@ -2809,8 +2813,10 @@
     }).finally(() => {
       const n = picksPendingFor(job.gen) - 1;
       if(n > 0) picksPending.set(job.gen, n); else picksPending.delete(job.gen);
+      if(typeof paintJornadaSummary === "function") paintJornadaSummary();
     });
     picksChains.set(job.gen, run.then(() => {}, () => {}));
+    if(typeof paintJornadaSummary === "function") paintJornadaSummary();
     // Las colas de sesiones terminadas no se vuelven a usar.
     [...picksChains.keys()].forEach(g => { if(g !== lgGen) picksChains.delete(g); });
     return run;
@@ -7940,6 +7946,105 @@
     return null;
   }
 
+  // ---- Resumen personal en Jornada (sólo lectura) -------------------------
+  // Qué te falta en la jornada que cierra primero y cómo vas en la Tabla. No
+  // guarda nada ni cambia cómo se guarda: sólo lee lo que el servidor ya
+  // confirmó (la base de la fase regular; lo aceptado partido a partido en
+  // liguilla) y la misma clasificación de la Tabla.
+  // «hoy a las 7:00 p.m. GMT-6» / «mañana a las…» / la fecha completa: la
+  // misma hora y zona del dispositivo que muestra Jornada (fmtWhenTz).
+  function jornadaCloseText(iso){
+    const d = new Date(iso);
+    if(!Number.isFinite(d.getTime())) return "";
+    const now = new Date(serverNow());
+    const dayKey = (x) => x.getFullYear() + "-" + x.getMonth() + "-" + x.getDate();
+    const tomorrow = new Date(now); tomorrow.setDate(now.getDate() + 1);
+    let time = "";
+    try{ time = d.toLocaleTimeString("es-MX", { hour: "numeric", minute: "2-digit" }); }catch(e){ time = ""; }
+    const tz = tzShortName(iso);
+    const at = `a las ${time}${tz ? " " + tz : ""}`;
+    if(dayKey(d) === dayKey(now)) return "hoy " + at;
+    if(dayKey(d) === dayKey(tomorrow)) return "mañana " + at;
+    return "el " + fmtWhenTz(iso);
+  }
+  // Lo que el servidor ya confirmó de una jornada, y lo que todavía no.
+  // null: sin la lectura de lo guardado no se sabe (no se inventa un cero).
+  function jornadaMineState(round){
+    if(!currentUser || myPicksBase === null || myPicksBaseOwner !== picksOwnerKey(currentUser.id)) return null;
+    const total = round.matches.length;
+    if(isLg(round)){
+      const confirmed = round.matches.filter(m => lgAccepted(round, m.id) != null).length;
+      const prefix = round.id + "|";
+      const unsavedKeys = [...lgUnsavedKeys()].filter(k => k.startsWith(prefix));
+      const busy = unsavedKeys.some(k => lgQueue.has(k) || lgTimers[k] || [...lgInFlightJobs].some(j => j.gen === lgGen && j.key === k));
+      return { total, confirmed, unsaved: unsavedKeys.length, busy };
+    }
+    const base = (myPicksBase && myPicksBase[round.id]) || {};
+    const mine = myPicks[round.id] || {};
+    const ok = (v) => v === "A" || v === "D" || v === "B";
+    const confirmed = round.matches.filter(m => ok(base[m.id])).length;
+    const unsaved = round.matches.filter(m => picksJson(mine[m.id]) !== picksJson(base[m.id])).length;
+    return { total, confirmed, unsaved, busy: unsaved > 0 && picksPendingFor(lgGen) > 0 };
+  }
+  // La jornada del resumen: la abierta que cierra primero; si no hay, la más
+  // reciente ya cerrada.
+  function jornadaSummaryRound(){
+    const open = visibleRounds().filter(r => classifyRound(r) === "porjugar").sort((a, b) => a.number - b.number);
+    if(open.length) return open[0];
+    const closed = visibleRounds().filter(r => isRoundLocked(r)).sort((a, b) => b.number - a.number);
+    return closed[0] || null;
+  }
+  function jornadaSummaryLine1(round){
+    const name = isLg(round) ? roundTitle(round) : `Jornada ${round.number}`;
+    const prono = (n) => n === 1 ? "pronóstico" : "pronósticos";
+    if(myPicksLoadFailed) return { cls: "lg-warn", html: `${esc(name)}: no pudimos cargar tus pronósticos guardados, así que todavía no sabemos cuántos te faltan.` };
+    const st = jornadaMineState(round);
+    if(!st) return { cls: "muted", html: `${esc(name)}: cargando tus pronósticos…` };
+    // Cerrada: lo que quedó enviado, sin invitar a capturar.
+    if(isRoundLocked(round)) return { cls: "muted", html: `${esc(name)} ya cerró · enviaste ${st.confirmed} de ${st.total} ${prono(st.total)}.` };
+    const missing = st.total - st.confirmed;
+    const close = jornadaCloseText(round.deadline);
+    const parts = [];
+    if(missing > 0) parts.push(`Te faltan <strong>${missing} de ${st.total}</strong> ${prono(st.total)}`);
+    else if(!st.unsaved) parts.push(`✓ Todo guardado · ${st.total} de ${st.total} ${prono(st.total)}`);
+    else parts.push(`Enviaste ${st.confirmed} de ${st.total} ${prono(st.total)}`);
+    if(st.unsaved) parts.push(st.busy ? "Guardando…" : `${st.unsaved} ${st.unsaved === 1 ? "cambio" : "cambios"} sin guardar`);
+    if(close) parts.push(`Cierra ${esc(close)}`);
+    return { cls: missing > 0 || st.unsaved ? "" : "lg-ok", html: `${esc(name)}: ${parts.join(" · ")}` };
+  }
+  // «Vas 5.º · 24 pts · a 3 puntos del podio»: la posición, los puntos y el
+  // desempate (posiciones compartidas) de la Tabla, con sus mismas funciones.
+  // Sin posiciones oficiales o sin los pronósticos de todos, no hay línea.
+  function jornadaSummaryLine2(){
+    if(!tableShowsScores() || allPicksLoadFailed || !jornadaStandingsReady || !currentUser) return "";
+    const list = standingsList();
+    const ranks = computeDenseRanks(list);
+    const i = list.findIndex(p => p.id === currentUser.id);
+    if(i < 0) return "";
+    const rank = ranks[i];
+    const tied = ranks.filter(r => r === rank).length > 1;
+    const parts = [`Vas ${rank}.º${tied ? " (empatado)" : ""}`, ptsText(list[i].pts)];
+    if(rank > 3){
+      const podium = list[ranks.indexOf(3)];
+      const gap = podium.pts - list[i].pts;
+      parts.push(`a ${gap} ${gap === 1 ? "punto" : "puntos"} del podio`);
+    }
+    return parts.join(" · ");
+  }
+  // Los pronósticos de todos ya se leyeron para ESTA pantalla (la Tabla usa
+  // los mismos): hasta entonces la segunda línea no se muestra.
+  let jornadaStandingsReady = false;
+  function paintJornadaSummary(){
+    const box = document.getElementById("qz-jornada-summary");
+    if(!box || !currentUser || !meta) return;
+    const round = jornadaSummaryRound();
+    if(!round){ box.hidden = true; box.innerHTML = ""; return; }
+    const l1 = jornadaSummaryLine1(round);
+    const l2 = jornadaSummaryLine2();
+    box.hidden = false;
+    box.innerHTML = `<p class="qz-js-line ${l1.cls}" id="qz-js-line1">${l1.html}</p>${l2 ? `<p class="qz-js-line qz-js-rank" id="qz-js-line2">${esc(l2)}</p>` : ``}`;
+  }
+
   function currentRoundContext(){
     const open = visibleRounds().filter(r => classifyRound(r) === "porjugar").sort((a,b)=>a.number-b.number);
     if(open.length) return open[0];
@@ -7970,6 +8075,9 @@
     const showPaymentNote = penalty && penalty.enabled && penalty.startsAtRound && !currentUser.paid;
     const heroRound = jornadaFilter === "porjugar" ? visibleRounds().filter(r => classifyRound(r) === "porjugar").sort((a,b)=>a.number-b.number)[0] : null;
     const heroCoversPending = !!(heroRound && pending && pending.round.id === heroRound.id);
+    // El resumen ya dice lo que falta de esa jornada: el aviso no se repite.
+    const summaryRound = jornadaSummaryRound();
+    const summaryCoversPending = !!(summaryRound && pending && pending.round.id === summaryRound.id);
     // MS2: the admin's «Siguiente paso», from the real state of the quiniela.
     const nextStep = currentUser.isAdmin ? await nextStepInfo() : null;
     await prepareLiguillaReminder();
@@ -7980,7 +8088,8 @@
       ${screenHeaderHtml("jornada", "Jornada", inviteBtnHtml, !!nextStep)}
       ${nextStepHtml}
       ${liguillaReminderHtml()}
-      <div id="qz-pending-banner">${(pending && !heroCoversPending) ? `
+      <div class="card qz-js" id="qz-jornada-summary" role="status" aria-live="polite" hidden></div>
+      <div id="qz-pending-banner">${(pending && !heroCoversPending && !summaryCoversPending) ? `
         <div class="card" style="border-color:var(--gold);background:#FFF9EC;margin-bottom:14px;">
           <div class="eyebrow" style="color:var(--gold-dim);">⚠️ Te faltan votos</div>
           <p style="margin:4px 0 0;">Te faltan <strong id="qz-pending-count">${pending.missing} de ${pending.total}</strong> partidos en ${isLg(pending.round) ? esc(roundTitle(pending.round)) : `la Jornada ${esc(pending.round.number)}`}.</p>
@@ -8001,6 +8110,17 @@
     wireScreenHeader(main, "jornada");
     wireNextStep(main);
     wireLiguillaReminder(main);
+    // Resumen: la primera línea ya; la segunda cuando se lean los pronósticos
+    // de todos (sólo si la Tabla ya tiene posiciones). Sólo lectura.
+    jornadaStandingsReady = false;
+    paintJornadaSummary();
+    if(tableShowsScores()){
+      ensureAllPicksLoaded().then(() => {
+        if(!main.isConnected) return;
+        jornadaStandingsReady = !allPicksLoadFailed;
+        paintJornadaSummary();
+      }).catch(() => {});
+    }
     const openInvite = document.getElementById("qz-open-invite");
     if(openInvite) openInvite.addEventListener("click", () => openInviteSheet({ first: false }));
     const createFirstRoundBtn = document.getElementById("qz-create-first-jornada");
@@ -9819,6 +9939,7 @@
     return c;
   }
   function lgPaintSaveBar(round){
+    if(typeof paintJornadaSummary === "function") paintJornadaSummary();
     const el = document.getElementById("qz-lg-savestate-" + round.id);
     const btn = document.getElementById("qz-lg-save-" + round.id);
     if(!el || !btn) return;
