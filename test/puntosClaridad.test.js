@@ -893,7 +893,8 @@ test("Reglas · pregunta antigua sin tipo: el formulario no da por elegido ning�
 
 test("Reglas · guardar una pregunta antigua sin tocar su tipo la deja exactamente igual (sin tipo, sin cierre nuevo)", () => {
   const r = fn("async function renderAdminReglas(body, opts)");
-  assert.ok(r.includes("st.form.scope = r.value; st.form.scopeTouched = true; repaint();"), "sólo un cambio del selector cuenta como elegir el tipo");
+  // #56: al elegir el tipo sólo se vuelve a pintar la sección de preguntas extra.
+  assert.ok(r.includes("st.form.scope = r.value; st.form.scopeTouched = true;\n      // Pregunta nueva: sólo su sección. Al editar, como antes.\n      if(st.form.id) repaint(); else repaintExtras("), "sólo un cambio del selector cuenta como elegir el tipo");
   assert.ok(r.includes("const keepNoScope = () => !!editingBet && betHasNoScope(editingBet) && !f.scopeTouched;"));
   assert.ok(r.includes("const untouchedNoScope = betHasNoScope(editingBet) && scope === editingBet.scope;"));
   assert.ok(r.includes("if(!untouchedNoScope) editingBet.scope = scope;"));

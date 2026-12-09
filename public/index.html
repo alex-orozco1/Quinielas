@@ -12279,16 +12279,37 @@
     if(!st.pen) st.pen = penFormFromPenalty(penalty);
     const noPasswordYet = needsAdminPasswordToPublish();
     const unlocked = ownerUnlocked || !!ownerPasswordCache;
-    const bets = meta.customBets || [];
-    const tBets = bets.filter(b => b.scope === "temporada");
-    const jBets = bets.filter(b => b.scope === "jornada");
-    if(st.grade && !tBets.some(b => b.id === st.grade)) st.grade = null;
-    const gradeBet = tBets.find(b => b.id === st.grade) || tBets[0] || null;
     const lockLine = noPasswordYet
       ? `<p class="muted qz-tight">🔒 Los puntos y la cuota se protegen con tu contraseña de administrador. ${isCreator(currentUser) ? "La creas al publicar tu primera jornada o en Ajustes." : "La configura quien creó la quiniela."}</p>`
       : `<p class="muted qz-tight">🔒 Para cambiarlos, desbloquea con tu contraseña de administrador (arriba).</p>`;
-    const cardsHtml = bets.map((b, i, all) => reglasBetCardHtml(b, i, all)).join("");
-    const formHtml = st.form ? reglasBetFormHtml(st.form) : "";
+    // La sección de preguntas extra y lo que depende de su lista (calificar las
+    // del torneo, la nota de las de cada jornada), pintadas desde la meta
+    // vigente: así se pueden volver a pintar solas, sin rehacer las demás
+    // tarjetas (ni lo escrito en ellas sin guardar).
+    const extrasSectionHtml = () => {
+      const cardsHtml = (meta.customBets || []).map((b, i, all) => reglasBetCardHtml(b, i, all)).join("");
+      const formHtml = st.form ? reglasBetFormHtml(st.form) : "";
+      return `<section class="card qz-r-wide" aria-labelledby="qz-r-extras-t">
+            <div class="qz-sec-head"><div class="eyebrow" id="qz-r-extras-t">Preguntas extra</div>${helpLinkHtml("reglas.extras")}</div>
+            ${helpBlockHtml("reglas.extras")}
+            <div class="qz-qlist">${cardsHtml || `<p class="muted">Todavía no tienes preguntas extra.</p>`}</div>
+            ${st.form ? formHtml : `<button class="btn btn-ghost qz-add-q" id="qz-rb-new">+ Añadir otra pregunta</button>`}
+          </section>`;
+    };
+    const gradeSectionHtml = () => {
+      const tBets = (meta.customBets || []).filter(b => b.scope === "temporada");
+      if(st.grade && !tBets.some(b => b.id === st.grade)) st.grade = null;
+      const gradeBet = tBets.find(b => b.id === st.grade) || tBets[0] || null;
+      return tBets.length ? `
+          <section class="card qz-r-wide" aria-labelledby="qz-r-grade-t">
+            <div class="eyebrow" id="qz-r-grade-t">Calificar preguntas del torneo</div>
+            <div class="field qz-field-select"><label for="qz-r-grade-sel">Pregunta</label>
+              <select id="qz-r-grade-sel">${tBets.map(b => `<option value="${esc(b.id)}" ${gradeBet && gradeBet.id === b.id ? "selected" : ""}>${esc(b.label)}</option>`).join("")}</select></div>
+            <div id="qz-r-grade-body"></div>
+          </section>` : ``;
+    };
+    const whenJornadaHtml = () => (meta.customBets || []).some(b => b.scope === "jornada")
+      ? `<p class="muted qz-tight">Las preguntas de cada jornada se califican en Admin → Resultados, en la jornada que corresponde.</p><button class="btn btn-ghost btn-sm" id="qz-r-go-results">Ir a Resultados</button>` : ``;
     // R2: what the first publish could not store (someone else saved first),
     // kept for this admin until reviewed; nothing of it is applied by itself.
     const pending = loadSetupPending();
@@ -12357,19 +12378,8 @@
             <button class="btn btn-primary" id="qz-r-pen-save" ${st.pen.enabled === !!penalty.enabled && !st.pen.enabled ? "hidden" : ""}>Guardar penalización</button>
           </section>
           ${lgAvailable() ? reglasLiguillaCardHtml(st.lg, !!(currentUser && currentUser.isAdmin), false) : ``}
-          <section class="card qz-r-wide" aria-labelledby="qz-r-extras-t">
-            <div class="qz-sec-head"><div class="eyebrow" id="qz-r-extras-t">Preguntas extra</div>${helpLinkHtml("reglas.extras")}</div>
-            ${helpBlockHtml("reglas.extras")}
-            <div class="qz-qlist">${cardsHtml || `<p class="muted">Todavía no tienes preguntas extra.</p>`}</div>
-            ${st.form ? formHtml : `<button class="btn btn-ghost qz-add-q" id="qz-rb-new">+ Añadir otra pregunta</button>`}
-          </section>
-          ${tBets.length ? `
-          <section class="card qz-r-wide" aria-labelledby="qz-r-grade-t">
-            <div class="eyebrow" id="qz-r-grade-t">Calificar preguntas del torneo</div>
-            <div class="field qz-field-select"><label for="qz-r-grade-sel">Pregunta</label>
-              <select id="qz-r-grade-sel">${tBets.map(b => `<option value="${esc(b.id)}" ${gradeBet && gradeBet.id === b.id ? "selected" : ""}>${esc(b.label)}</option>`).join("")}</select></div>
-            <div id="qz-r-grade-body"></div>
-          </section>` : ``}
+          <div id="qz-r-extras-slot"></div>
+          ${gradeSectionHtml()}
           <section class="card" aria-labelledby="qz-r-when-t">
             <div class="eyebrow" id="qz-r-when-t">Cuándo se suman los puntos</div>
             <ul class="qz-when">
@@ -12379,12 +12389,17 @@
               <li><strong>Penalización:</strong> cuando cierra una jornada publicada y la persona no ha pagado.</li>
             </ul>
             ${tableShowsScores() ? `` : `<p class="muted qz-tight">La Tabla de posiciones aparece cuando publicas los resultados de la primera jornada. Los puntos que marques antes ya cuentan y se verán ahí.</p>`}
-            ${jBets.length ? `<p class="muted qz-tight">Las preguntas de cada jornada se califican en Admin → Resultados, en la jornada que corresponde.</p><button class="btn btn-ghost btn-sm" id="qz-r-go-results">Ir a Resultados</button>` : ``}
+            <div id="qz-r-when-jbets" style="display:contents">${whenJornadaHtml()}</div>
           </section>
         </div>
       </div>
     `;
     wireHelp(body, repaint);
+    // La sección de preguntas extra entra DESPUÉS de conectar la ayuda del resto
+    // de la pantalla: su «Cómo funciona» lo conecta ella misma (wireExtrasHelp)
+    // y sólo la vuelve a pintar a ella, sin manejadores repetidos.
+    const extrasSlot = document.getElementById("qz-r-extras-slot");
+    if(extrasSlot) extrasSlot.outerHTML = extrasSectionHtml();
     const pendingDone = document.getElementById("qz-r-pending-done");
     if(pendingDone) pendingDone.addEventListener("click", () => { clearSetupPending(); repaint(); });
     // Unlock: the same check as Ajustes, so later writes carry the password.
@@ -12405,8 +12420,11 @@
     }
     const goPeople = document.getElementById("qz-r-go-people");
     if(goPeople) goPeople.addEventListener("click", () => { adminSubTab = "participantes"; renderAdmin(document.getElementById("qz-main")); });
+    const wireGoResults = () => {
     const goResults = document.getElementById("qz-r-go-results");
     if(goResults) goResults.addEventListener("click", () => { adminSubTab = "resultados"; renderAdmin(document.getElementById("qz-main")); });
+    };
+    wireGoResults();
     // A protected rule saved with the admin password; the server keeps the old
     // value without it (ruleFieldsKept), and that is said, never absorbed.
     async function saveProtected(field, value, errId, okMsg){
@@ -12562,6 +12580,58 @@
       }
     });
     // Questions.
+    // Sólo la sección de preguntas extra se vuelve a pintar (desde la meta
+    // vigente) y se vuelve a conectar: lo escrito sin guardar en las demás
+    // tarjetas se queda. `focus`: el id (o una función que da el elemento) que
+    // recibe el foco, salvo que el admin esté escribiendo en otra tarjeta.
+    const extrasSection = () => { const t = document.getElementById("qz-r-extras-t"); return t ? t.closest("section") : null; };
+    const repaintExtras = (focus) => {
+      const sec = extrasSection();
+      if(!sec){ repaint(); return; }
+      // Pinta lo que ya está en `st.form`: quien llama decide si antes lleva lo
+      // escrito al estado (la plantilla, por ejemplo, ya calculó sus sugeridos).
+      const a = document.activeElement;
+      const typingElsewhere = !!(a && a !== document.body && a.isConnected && !sec.contains(a));
+      sec.outerHTML = extrasSectionHtml();
+      wireNewBtn(); wireBetEdit(); wireBetForm(); wireBetCards(); wireExtrasHelp();
+      if(typingElsewhere || !focus) return;
+      const f = typeof focus === "function" ? focus() : document.getElementById(focus);
+      if(f) f.focus({ preventScroll: true });
+    };
+    // Tras guardar una pregunta nueva: su sección y las tarjetas que dependen
+    // de la lista (no guardan nada escrito por el admin).
+    const repaintAfterNewBet = (scope) => {
+      repaintExtras("qz-rb-new");
+      if(scope === "temporada"){
+        const t = document.getElementById("qz-r-grade-t");
+        const old = t && t.closest("section");
+        const html = gradeSectionHtml();
+        if(old){ if(html) old.outerHTML = html; else old.remove(); }
+        else if(html){ const ex = document.getElementById("qz-r-extras-t"); if(ex) ex.closest("section").insertAdjacentHTML("afterend", html); }
+        wireGrade();
+      }
+      if(scope === "jornada"){
+        const when = document.getElementById("qz-r-when-jbets");
+        if(when){ when.innerHTML = whenJornadaHtml(); wireGoResults(); }
+      }
+    };
+    // «Cómo funciona» de esta sección: abrirla o cerrarla sólo la vuelve a
+    // pintar a ella; el foco queda en «Entendido» o, cerrada, en el enlace.
+    // Antes de pintar, lo escrito en el formulario abierto pasa al estado para
+    // que abrir o cerrar la ayuda no lo borre.
+    const keepExtrasDraft = () => {
+      if(!st.form) return;
+      const ft = document.getElementById("qz-rb-text"), fp = document.getElementById("qz-rb-points"), fc = document.getElementById("qz-rb-closes");
+      if(ft) st.form.text = ft.value;
+      if(fp) st.form.points = fp.value;
+      if(fc) st.form.closes = fc.value;
+    };
+    const wireExtrasHelp = () => {
+      const sec = extrasSection();
+      if(sec) wireHelp(sec, () => { keepExtrasDraft(); repaintExtras(() => { const s2 = extrasSection(); return s2 && (s2.querySelector("[data-help-ok]") || s2.querySelector("[data-help-open]")); }); });
+    };
+    wireExtrasHelp();
+    const wireNewBtn = () => {
     const newBtn = document.getElementById("qz-rb-new");
     // Abrir el formulario sólo cambia la sección de preguntas extra (el botón
     // por el formulario): lo escrito sin guardar en las demás tarjetas se queda
@@ -12574,6 +12644,8 @@
       const first = document.querySelector("#qz-rb-form select:not([disabled]), #qz-rb-form input:not([disabled])");
       if(first) first.focus();
     });
+    };
+    wireNewBtn();
     // El formulario se pinta al final de la lista: al abrirlo con «Editar» se
     // lleva a la vista, debajo del menú fijo, y el foco va a «Pregunta» (o al
     // primer campo editable si es una pregunta de plantilla), para que no
@@ -12624,6 +12696,9 @@
         setTimeout(() => ro.disconnect(), 1500);
       }
     }
+    // (Los cuerpos de estas funciones conservan su sangría original.)
+    const wireBetEdit = () => {
+    const bets = meta.customBets || [];
     body.querySelectorAll("[data-rb-edit]").forEach(b => b.addEventListener("click", () => {
       const bet = bets.find(x => x.id === b.dataset.rbEdit);
       if(!bet) return;
@@ -12632,18 +12707,22 @@
       repaint();
       showReglasForm();
     }));
+    };
+    wireBetEdit();
     // Los controles del formulario de pregunta (si está abierto). Se conectan al
     // pintar la pantalla y al abrir el formulario con «+ Añadir otra pregunta».
     // (El cuerpo conserva su sangría original para no mover su historial.)
     const wireBetForm = () => {
     const tplSel = document.getElementById("qz-rb-tpl");
     if(tplSel) tplSel.addEventListener("change", () => {
+      // Lo ya escrito (texto, puntos, cierre) se queda si sigue valiendo.
+      keepTyped();
       const t = extraTemplate(tplSel.value);
       st.form.template = tplSel.value;
       if(!st.form.points) st.form.points = String(t ? t.points : EXTRA_CUSTOM_POINTS);
       if(!t && !st.form.scope) st.form.scope = "jornada";
       if(!st.form.closes){ const first = closableRounds().find(r => r.published !== false) || closableRounds()[0]; if(first) st.form.closes = String(first.number); }
-      repaint();
+      repaintExtras("qz-rb-tpl");
     });
     const keepTyped = () => {
       const t = document.getElementById("qz-rb-text"), p = document.getElementById("qz-rb-points"), c = document.getElementById("qz-rb-closes");
@@ -12660,7 +12739,9 @@
     body.querySelectorAll('input[name="qz-rb-scope"]').forEach(r => r.addEventListener("change", () => {
       keepTyped();
       if(formTypeLocked()){ toast(BET_TYPE_LOCKED_MSG, 6000); repaint(); return; }
-      st.form.scope = r.value; st.form.scopeTouched = true; repaint();
+      st.form.scope = r.value; st.form.scopeTouched = true;
+      // Pregunta nueva: sólo su sección. Al editar, como antes.
+      if(st.form.id) repaint(); else repaintExtras(() => document.querySelector('#qz-rb-form input[name="qz-rb-scope"]:checked'));
     }));
     const formRetry = document.getElementById("qz-rb-form-retry");
     if(formRetry) formRetry.addEventListener("click", () => {
@@ -12668,7 +12749,13 @@
       retryPicksLoad(formRetry, () => renderAdminReglas(body, { quick: true }), () => document.querySelector('#qz-rb-form fieldset.qz-scope:not([disabled]) input[name="qz-rb-scope"]:checked') || document.getElementById("qz-rb-text"));
     });
     const cancelForm = document.getElementById("qz-rb-cancel");
-    if(cancelForm) cancelForm.addEventListener("click", () => { st.form = null; repaint(); });
+    // Cancelar una pregunta nueva sólo descarta su borrador (no guarda nada) y
+    // el foco vuelve a «+ Añadir otra pregunta». Al editar, como antes.
+    if(cancelForm) cancelForm.addEventListener("click", () => {
+      const isNew = !(st.form && st.form.id);
+      st.form = null;
+      if(isNew) repaintExtras("qz-rb-new"); else repaint();
+    });
     const saveForm = document.getElementById("qz-rb-save");
     if(saveForm) saveForm.addEventListener("click", async () => {
       keepTyped();
@@ -12786,10 +12873,14 @@
       }
       st.form = null;
       toast(editingBet ? "✅ Listo, la pregunta quedó actualizada." : "✅ Listo, la pregunta quedó guardada.");
-      repaint();
+      // Una pregunta nueva: la lista se actualiza con lo que confirmó el
+      // servidor, sin rehacer las demás tarjetas. Al editar, como antes.
+      if(editingBet) repaint(); else repaintAfterNewBet(scope);
     });
     };
     wireBetForm();
+    const wireBetCards = () => {
+    const bets = meta.customBets || [];
     // Reintento de las respuestas sin cargar: sólo lee; al cargar, la tarjeta
     // vuelve con sus conteos verdaderos y el foco va a su «Quitar».
     body.querySelectorAll("[data-rb-retry]").forEach(btn => btn.addEventListener("click", () => {
@@ -12825,12 +12916,19 @@
       toast("✅ Listo, la pregunta se quitó.");
       repaint();
     }));
+    };
+    wireBetCards();
     // Grading one tournament question at a time.
+    function wireGrade(){
+    const tBets = (meta.customBets || []).filter(b => b.scope === "temporada");
+    const gradeBet = tBets.find(b => b.id === st.grade) || tBets[0] || null;
     const gradeSel = document.getElementById("qz-r-grade-sel");
     if(gradeSel && gradeBet){
       gradeSel.addEventListener("change", () => { st.grade = gradeSel.value; repaint(); });
       renderReglasGrade(document.getElementById("qz-r-grade-body"), gradeBet);
     }
+    }
+    wireGrade();
   }
   function renderReglasGrade(box, bet){
     const people = meta.participants.slice().sort((a, b) => a.name.localeCompare(b.name, "es", { sensitivity: "base" }));
