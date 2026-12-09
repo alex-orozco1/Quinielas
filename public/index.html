@@ -2736,7 +2736,16 @@
     let conflicts = [];
     for(let attempt = 0; attempt < 3; attempt++){
       const sent = picksDocForSave(data);
-      const r = await kvSetWithError(currentPicksKey(pid), sent, creds, { base: picksDocForSave(myPicksBase) }, { timeoutMs: PICKS_SAVE_TIMEOUT_MS });
+      // Contabilidad del resumen de Jornada: jornadas cuyo valor puede cambiar
+      // este envío mientras va en camino. No cambia lo que se envía.
+      const carried = typeof picksRoundsChanged === "function" ? picksRoundsChanged(sent, picksDocForSave(myPicksBase)) : [];
+      carried.forEach(rid => picksInFlightRounds.set(rid, (picksInFlightRounds.get(rid) || 0) + 1));
+      let r;
+      try{
+        r = await kvSetWithError(currentPicksKey(pid), sent, creds, { base: picksDocForSave(myPicksBase) }, { timeoutMs: PICKS_SAVE_TIMEOUT_MS });
+      } finally {
+        carried.forEach(rid => { const c = (picksInFlightRounds.get(rid) || 1) - 1; if(c > 0) picksInFlightRounds.set(rid, c); else picksInFlightRounds.delete(rid); });
+      }
       if(!live()) return { ok: false, error: "session_changed" };
       if(r.ok){
         picksUnconfirmed.docs = [];
@@ -2886,7 +2895,15 @@
     // repintarla.
     const hadFocus = !!(document.activeElement && statusEl.contains(document.activeElement));
     if(!suppressLoadingAndSuccess) statusEl.innerHTML = `<span class="muted">Guardando…</span>`;
-    const result = await setPicksWithError(context.participantId, myPicks);
+    picksRoundSaving.set(round.id, (picksRoundSaving.get(round.id) || 0) + 1);
+    let result;
+    try{
+      result = await setPicksWithError(context.participantId, myPicks);
+    } finally {
+      const c = (picksRoundSaving.get(round.id) || 1) - 1;
+      if(c > 0) picksRoundSaving.set(round.id, c); else picksRoundSaving.delete(round.id);
+      if(typeof paintJornadaSummary === "function") paintJornadaSummary();
+    }
     const contextStillValid = saveSequence[seqKey] === mySeq
       && !!currentUser && currentUser.id === context.participantId
       && SLUG === context.slug;
@@ -7967,56 +7984,117 @@
     if(dayKey(d) === dayKey(tomorrow)) return "mañana " + at;
     return "el " + fmtWhenTz(iso);
   }
+  // Envíos de pronósticos regulares, por jornada (sólo contabilidad para el
+  // resumen; no cambia cómo se guarda). picksInFlightRounds: jornadas con una
+  // diferencia frente a lo guardado en un envío que va en camino (el documento
+  // viaja entero, así que puede cambiar su valor). picksRoundSaving: intentos
+  // de guardado iniciados desde esa jornada.
+  const picksInFlightRounds = new Map();
+  const picksRoundSaving = new Map();
+  function picksRoundsChanged(sent, base){
+    const out = [];
+    Object.keys(sent || {}).forEach(rid => {
+      const round = meta.rounds.find(r => r.id === rid);
+      if(!round || isLg(round)) return;
+      const a = sent[rid] || {}, b = (base || {})[rid] || {};
+      if(round.matches.some(m => picksJson(a[m.id]) !== picksJson(b[m.id]))) out.push(rid);
+    });
+    return out;
+  }
   // Lo que el servidor ya confirmó de una jornada, y lo que todavía no.
   // null: sin la lectura de lo guardado no se sabe (no se inventa un cero).
   function jornadaMineState(round){
     if(!currentUser || myPicksBase === null || myPicksBaseOwner !== picksOwnerKey(currentUser.id)) return null;
     const total = round.matches.length;
     if(isLg(round)){
-      const confirmed = round.matches.filter(m => lgAccepted(round, m.id) != null).length;
-      const prefix = round.id + "|";
-      const unsavedKeys = [...lgUnsavedKeys()].filter(k => k.startsWith(prefix));
-      const busy = unsavedKeys.some(k => lgQueue.has(k) || lgTimers[k] || [...lgInFlightJobs].some(j => j.gen === lgGen && j.key === k));
-      return { total, confirmed, unsaved: unsavedKeys.length, busy };
+      // Partido por partido, con la misma lectura que el estado del partido.
+      const st = { total, confirmed: 0, busy: 0, failed: 0, conflict: 0, incomplete: 0, missingNumber: 0, unsent: 0, kept: [] };
+      const typed = (v) => String(v == null ? "" : v).trim() !== "";
+      round.matches.forEach(m => {
+        const k = round.id + "|" + m.id;
+        const accepted = lgAccepted(round, m.id);
+        if(accepted != null) st.confirmed++;
+        const s = lgSt(round.id, m.id);
+        const d = lgDraft(round.id, m.id);
+        if(lgQueue.has(k) || lgTimers[k] || [...lgInFlightJobs].some(j => j.gen === lgGen && j.key === k) || (s && s.st === "saving")){ st.busy++; return; }
+        if(s && s.st === "conflict"){ st.conflict++; return; }
+        if(d && d.a !== undefined){
+          const a = lgParseGoal(d.a), b = lgParseGoal(d.b);
+          const complete = LG.isGoals(a) && LG.isGoals(b);
+          if(!complete){
+            if(accepted){ st.incomplete++; st.kept.push(accepted); }
+            else if(typed(d.a) || typed(d.b)) st.missingNumber++;
+            return;
+          }
+          if(!(accepted && accepted.a === a && accepted.b === b)){ if(s && s.st === "error") st.failed++; else st.unsent++; return; }
+        } else if(d && d.pick != null && d.pick !== accepted){ if(s && s.st === "error") st.failed++; else st.unsent++; return; }
+        if(s && s.st === "error") st.failed++;
+      });
+      st.mayChange = st.busy > 0;
+      st.unsaved = st.failed + st.unsent + st.conflict + st.incomplete + st.missingNumber;
+      return st;
     }
     const base = (myPicksBase && myPicksBase[round.id]) || {};
     const mine = myPicks[round.id] || {};
     const ok = (v) => v === "A" || v === "D" || v === "B";
     const confirmed = round.matches.filter(m => ok(base[m.id])).length;
     const unsaved = round.matches.filter(m => picksJson(mine[m.id]) !== picksJson(base[m.id])).length;
-    return { total, confirmed, unsaved, busy: unsaved > 0 && picksPendingFor(lgGen) > 0 };
+    // «Guardando…» sólo por un intento de ESTA jornada; un envío en camino que
+    // lleve una diferencia suya impide decir «Todo guardado» (puede cambiarla).
+    const savingHere = (picksRoundSaving.get(round.id) || 0) > 0;
+    const mayChange = picksInFlightRounds.has(round.id);
+    return { total, confirmed, unsaved, failed: savingHere ? 0 : unsaved, busy: savingHere && unsaved ? 1 : 0, mayChange: mayChange || savingHere, incomplete: 0, missingNumber: 0, conflict: 0, unsent: 0, kept: [] };
   }
-  // La jornada del resumen: la abierta que cierra primero; si no hay, la más
-  // reciente ya cerrada.
+  // La jornada del resumen: la abierta que cierra antes (el número sólo
+  // desempata); si no hay, la que cerró más recientemente.
   function jornadaSummaryRound(){
-    const open = visibleRounds().filter(r => classifyRound(r) === "porjugar").sort((a, b) => a.number - b.number);
+    const t = (r) => new Date(r.deadline).getTime() || 0;
+    const open = visibleRounds().filter(r => !isRoundLocked(r)).sort((a, b) => (t(a) - t(b)) || (a.number - b.number));
     if(open.length) return open[0];
-    const closed = visibleRounds().filter(r => isRoundLocked(r)).sort((a, b) => b.number - a.number);
+    const closed = visibleRounds().filter(r => isRoundLocked(r)).sort((a, b) => (t(b) - t(a)) || (b.number - a.number));
     return closed[0] || null;
   }
   function jornadaSummaryLine1(round){
     const name = isLg(round) ? roundTitle(round) : `Jornada ${round.number}`;
     const prono = (n) => n === 1 ? "pronóstico" : "pronósticos";
-    if(myPicksLoadFailed) return { cls: "lg-warn", html: `${esc(name)}: no pudimos cargar tus pronósticos guardados, así que todavía no sabemos cuántos te faltan.` };
+    const locked = isRoundLocked(round);
+    if(myPicksLoadFailed){
+      return locked
+        ? { cls: "muted", html: `${esc(name)} ya cerró · no pudimos consultar lo que enviaste.` }
+        : { cls: "lg-warn", html: `${esc(name)}: no pudimos cargar tus pronósticos guardados, así que todavía no sabemos cuántos te faltan.` };
+    }
     const st = jornadaMineState(round);
     if(!st) return { cls: "muted", html: `${esc(name)}: cargando tus pronósticos…` };
     // Cerrada: lo que quedó enviado, sin invitar a capturar.
-    if(isRoundLocked(round)) return { cls: "muted", html: `${esc(name)} ya cerró · enviaste ${st.confirmed} de ${st.total} ${prono(st.total)}.` };
+    if(locked) return { cls: "muted", html: `${esc(name)} ya cerró · enviaste ${st.confirmed} de ${st.total} ${prono(st.total)}.` };
     const missing = st.total - st.confirmed;
     const close = jornadaCloseText(round.deadline);
+    const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+    const pending = [];
+    if(st.busy) pending.push("Guardando…");
+    if(st.failed) pending.push(`${n(st.failed, "cambio", "cambios")} sin guardar`);
+    if(st.unsent) pending.push(`${n(st.unsent, "cambio", "cambios")} sin guardar`);
+    if(st.conflict) pending.push(`${n(st.conflict, "partido cambió", "partidos cambiaron")} desde otra sesión`);
+    if(st.incomplete) pending.push(st.incomplete === 1 && st.kept[0]
+      ? `cambio incompleto; sigue guardado ${esc(lgScoreText(st.kept[0]))}`
+      : `${st.incomplete} cambios incompletos; siguen guardados los anteriores`);
+    if(st.missingNumber) pending.push(`falta un número en ${n(st.missingNumber, "partido", "partidos")}`);
+    // Ni con cambios pendientes ni con un envío que pueda cambiar lo guardado.
+    if(!pending.length && st.mayChange) pending.push("Guardando…");
     const parts = [];
     if(missing > 0) parts.push(`Te faltan <strong>${missing} de ${st.total}</strong> ${prono(st.total)}`);
-    else if(!st.unsaved) parts.push(`✓ Todo guardado · ${st.total} de ${st.total} ${prono(st.total)}`);
+    else if(!pending.length) parts.push(`✓ Todo guardado · ${st.total} de ${st.total} ${prono(st.total)}`);
     else parts.push(`Enviaste ${st.confirmed} de ${st.total} ${prono(st.total)}`);
-    if(st.unsaved) parts.push(st.busy ? "Guardando…" : `${st.unsaved} ${st.unsaved === 1 ? "cambio" : "cambios"} sin guardar`);
+    parts.push(...pending);
     if(close) parts.push(`Cierra ${esc(close)}`);
-    return { cls: missing > 0 || st.unsaved ? "" : "lg-ok", html: `${esc(name)}: ${parts.join(" · ")}` };
+    return { cls: missing > 0 || pending.length ? "" : "lg-ok", html: `${esc(name)}: ${parts.join(" · ")}` };
   }
-  // «Vas 5.º · 24 pts · a 3 puntos del podio»: la posición, los puntos y el
+  // «Vas 5.º · 4 pts · a 3 puntos del podio»: la posición, los puntos y el
   // desempate (posiciones compartidas) de la Tabla, con sus mismas funciones.
-  // Sin posiciones oficiales o sin los pronósticos de todos, no hay línea.
-  function jornadaSummaryLine2(){
-    if(!tableShowsScores() || allPicksLoadFailed || !jornadaStandingsReady || !currentUser) return "";
+  // Se calcula UNA vez por lectura de los pronósticos de todos y se guarda:
+  // escribir, reintentar o cambiar de filtro no recalculan la Tabla.
+  function jornadaRankFromTable(){
+    if(!tableShowsScores() || allPicksLoadFailed || !currentUser) return "";
     const list = standingsList();
     const ranks = computeDenseRanks(list);
     const i = list.findIndex(p => p.id === currentUser.id);
@@ -8031,18 +8109,48 @@
     }
     return parts.join(" · ");
   }
-  // Los pronósticos de todos ya se leyeron para ESTA pantalla (la Tabla usa
-  // los mismos): hasta entonces la segunda línea no se muestra.
-  let jornadaStandingsReady = false;
+  // De quién y de qué estado es una clasificación: la sesión (generación,
+  // quiniela, participante) y los resultados que la producen.
+  function jornadaRankKey(){
+    if(!currentUser || !meta) return "";
+    const res = meta.rounds.filter(r => r.resultsPublished).map(r => r.id + ":" + JSON.stringify(r.results || {}) + JSON.stringify(r.scores || {}) + JSON.stringify(r.customBetResults || {})).join("|");
+    return [lgGen, SLUG, currentUser.id, meta.roundsRevision, meta.betsRevision, meta.participantsRevision, res].join("#");
+  }
+  let jornadaRank = { key: null, line: "" };
+  let jornadaRankToken = 0;
+  async function refreshJornadaRank(main){
+    if(!tableShowsScores()){ jornadaRank = { key: null, line: "" }; paintJornadaSummary(); return; }
+    const key = jornadaRankKey();
+    if(jornadaRank.key === key){ paintJornadaSummary(); return; }  // la vigente
+    const token = ++jornadaRankToken;
+    try{ await ensureAllPicksLoaded(); }catch(e){ return; }
+    // Respuesta tardía: otra lectura más nueva, otra sesión o ya no es esta vista.
+    if(token !== jornadaRankToken || jornadaRankKey() !== key || !main.isConnected || activeTab !== "jornada") return;
+    jornadaRank = { key, line: allPicksLoadFailed ? "" : jornadaRankFromTable() };
+    paintJornadaSummary();
+  }
   function paintJornadaSummary(){
     const box = document.getElementById("qz-jornada-summary");
     if(!box || !currentUser || !meta) return;
     const round = jornadaSummaryRound();
     if(!round){ box.hidden = true; box.innerHTML = ""; return; }
     const l1 = jornadaSummaryLine1(round);
-    const l2 = jornadaSummaryLine2();
+    const l2 = jornadaRank.key && jornadaRank.key === jornadaRankKey() ? jornadaRank.line : "";
     box.hidden = false;
     box.innerHTML = `<p class="qz-js-line ${l1.cls}" id="qz-js-line1">${l1.html}</p>${l2 ? `<p class="qz-js-line qz-js-rank" id="qz-js-line2">${esc(l2)}</p>` : ``}`;
+  }
+  // Al llegar un cierre, sólo el resumen se repinta (en cualquier filtro): no
+  // se redibuja la pantalla ni se pierde lo escrito.
+  let jornadaSummaryTimer = null;
+  function scheduleJornadaSummaryTick(){
+    if(jornadaSummaryTimer){ clearTimeout(jornadaSummaryTimer); jornadaSummaryTimer = null; }
+    const box = document.getElementById("qz-jornada-summary");
+    if(!box || !box.isConnected || !meta) return;
+    const now = serverNow();
+    const next = visibleRounds().map(r => new Date(r.deadline).getTime()).filter(t => Number.isFinite(t) && t > now).sort((a, b) => a - b)[0];
+    if(next == null) return;
+    const wait = Math.min(next - now + 250, 3600e3);
+    jornadaSummaryTimer = setTimeout(() => { jornadaSummaryTimer = null; paintJornadaSummary(); scheduleJornadaSummaryTick(); }, wait);
   }
 
   function currentRoundContext(){
@@ -8112,15 +8220,9 @@
     wireLiguillaReminder(main);
     // Resumen: la primera línea ya; la segunda cuando se lean los pronósticos
     // de todos (sólo si la Tabla ya tiene posiciones). Sólo lectura.
-    jornadaStandingsReady = false;
     paintJornadaSummary();
-    if(tableShowsScores()){
-      ensureAllPicksLoaded().then(() => {
-        if(!main.isConnected) return;
-        jornadaStandingsReady = !allPicksLoadFailed;
-        paintJornadaSummary();
-      }).catch(() => {});
-    }
+    scheduleJornadaSummaryTick();
+    refreshJornadaRank(main);
     const openInvite = document.getElementById("qz-open-invite");
     if(openInvite) openInvite.addEventListener("click", () => openInviteSheet({ first: false }));
     const createFirstRoundBtn = document.getElementById("qz-create-first-jornada");
