@@ -26,7 +26,9 @@ test("repaintExtras: sólo cambia la sección de preguntas extra, la vuelve a co
   assert.match(reglas, /const extrasSection = \(\) => \{ const t = document\.getElementById\("qz-r-extras-t"\); return t \? t\.closest\("section"\) : null; \};/);
   assert.match(r, /sec\.outerHTML = extrasSectionHtml\(\);/, "sólo esa sección");
   assert.match(r, /wireNewBtn\(\); wireBetEdit\(\); wireBetForm\(\); wireBetCards\(\); wireExtrasHelp\(\);/, "con sus controles y su ayuda");
-  assert.match(r, /if\(st\.form\)\{[\s\S]*st\.form\.text = ft\.value;[\s\S]*st\.form\.points = fp\.value;[\s\S]*st\.form\.closes = fc\.value;/, "lo escrito en el formulario se conserva");
+  // No relee el formulario: pisaría los sugeridos que la plantilla acaba de
+  // calcular (puntos o cierre vaciados). Lo escrito lo lleva al estado quien llama.
+  assert.doesNotMatch(r, /\.value\b|keepTyped\(|keepExtrasDraft\(/, "pinta st.form tal cual");
   assert.match(r, /const typingElsewhere = .*!sec\.contains\(a\)/, "no le quita el foco a quien escribe en otra tarjeta");
   assert.match(r, /if\(typingElsewhere \|\| !focus\) return;/);
   assert.doesNotMatch(r.replace("if(!sec){ repaint(); return; }", ""), /\brepaint\(\)|setMeta|saveProtected\(/, "no redibuja todo ni guarda nada");
@@ -41,14 +43,16 @@ test("repaintExtras: sólo cambia la sección de preguntas extra, la vuelve a co
 
 test("«Cómo funciona» de «Preguntas extra»: abrir o cerrar sólo repinta su sección", () => {
   const w = between("const wireExtrasHelp = () => {", "\n    };");
-  assert.match(w, /wireHelp\(sec, \(\) => repaintExtras\(/, "su ayuda, sólo dentro de la sección");
+  assert.match(w, /wireHelp\(sec, \(\) => \{ keepExtrasDraft\(\); repaintExtras\(/, "lleva el borrador al estado y sólo repinta la sección");
+  const k = between("const keepExtrasDraft = () => {", "\n    };");
+  assert.match(k, /if\(!st\.form\) return;[\s\S]*st\.form\.text = ft\.value;[\s\S]*st\.form\.points = fp\.value;[\s\S]*st\.form\.closes = fc\.value;/, "texto, puntos y cierre escritos");
   assert.doesNotMatch(w, /wireHelp\(body|\brepaint\(\)/, "nunca toda la pantalla");
   assert.match(reglas, /const wireExtrasHelp = [\s\S]*?\n    wireExtrasHelp\(\);/, "al pintar la pantalla");
 });
 
 test("plantilla, tipo y «Cancelar» de una pregunta nueva: sólo su sección, sin guardar", () => {
   const tpl = between('if(tplSel) tplSel.addEventListener("change", () => {', "\n    });");
-  assert.match(tpl, /keepTyped\(\);[\s\S]*repaintExtras\("qz-rb-tpl"\);/, "conserva lo escrito y sólo repinta la sección");
+  assert.match(tpl, /keepTyped\(\);[\s\S]*if\(!st\.form\.points\) st\.form\.points = [\s\S]*if\(!st\.form\.closes\)\{[\s\S]*repaintExtras\("qz-rb-tpl"\);/, "conserva lo escrito, rellena los sugeridos y sólo repinta la sección");
   assert.doesNotMatch(tpl, /\brepaint\(\)|setMeta/);
   const scope = between("body.querySelectorAll('input[name=\"qz-rb-scope\"]')", "\n    }));");
   assert.match(scope, /keepTyped\(\);/);
