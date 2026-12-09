@@ -12378,7 +12378,7 @@
             <button class="btn btn-primary" id="qz-r-pen-save" ${st.pen.enabled === !!penalty.enabled && !st.pen.enabled ? "hidden" : ""}>Guardar penalización</button>
           </section>
           ${lgAvailable() ? reglasLiguillaCardHtml(st.lg, !!(currentUser && currentUser.isAdmin), false) : ``}
-          ${extrasSectionHtml()}
+          <div id="qz-r-extras-slot"></div>
           ${gradeSectionHtml()}
           <section class="card" aria-labelledby="qz-r-when-t">
             <div class="eyebrow" id="qz-r-when-t">Cuándo se suman los puntos</div>
@@ -12395,6 +12395,11 @@
       </div>
     `;
     wireHelp(body, repaint);
+    // La sección de preguntas extra entra DESPUÉS de conectar la ayuda del resto
+    // de la pantalla: su «Cómo funciona» lo conecta ella misma (wireExtrasHelp)
+    // y sólo la vuelve a pintar a ella, sin manejadores repetidos.
+    const extrasSlot = document.getElementById("qz-r-extras-slot");
+    if(extrasSlot) extrasSlot.outerHTML = extrasSectionHtml();
     const pendingDone = document.getElementById("qz-r-pending-done");
     if(pendingDone) pendingDone.addEventListener("click", () => { clearSetupPending(); repaint(); });
     // Unlock: the same check as Ajustes, so later writes carry the password.
@@ -12579,14 +12584,22 @@
     // vigente) y se vuelve a conectar: lo escrito sin guardar en las demás
     // tarjetas se queda. `focus`: el id (o una función que da el elemento) que
     // recibe el foco, salvo que el admin esté escribiendo en otra tarjeta.
+    const extrasSection = () => { const t = document.getElementById("qz-r-extras-t"); return t ? t.closest("section") : null; };
     const repaintExtras = (focus) => {
-      const t = document.getElementById("qz-r-extras-t");
-      const sec = t && t.closest("section");
+      const sec = extrasSection();
       if(!sec){ repaint(); return; }
+      // Lo escrito en el formulario abierto se lleva al estado antes de pintar
+      // (al abrir o cerrar la ayuda, por ejemplo).
+      if(st.form){
+        const ft = document.getElementById("qz-rb-text"), fp = document.getElementById("qz-rb-points"), fc = document.getElementById("qz-rb-closes");
+        if(ft) st.form.text = ft.value;
+        if(fp) st.form.points = fp.value;
+        if(fc) st.form.closes = fc.value;
+      }
       const a = document.activeElement;
       const typingElsewhere = !!(a && a !== document.body && a.isConnected && !sec.contains(a));
       sec.outerHTML = extrasSectionHtml();
-      wireNewBtn(); wireBetEdit(); wireBetForm(); wireBetCards();
+      wireNewBtn(); wireBetEdit(); wireBetForm(); wireBetCards(); wireExtrasHelp();
       if(typingElsewhere || !focus) return;
       const f = typeof focus === "function" ? focus() : document.getElementById(focus);
       if(f) f.focus({ preventScroll: true });
@@ -12608,6 +12621,13 @@
         if(when){ when.innerHTML = whenJornadaHtml(); wireGoResults(); }
       }
     };
+    // «Cómo funciona» de esta sección: abrirla o cerrarla sólo la vuelve a
+    // pintar a ella; el foco queda en «Entendido» o, cerrada, en el enlace.
+    const wireExtrasHelp = () => {
+      const sec = extrasSection();
+      if(sec) wireHelp(sec, () => repaintExtras(() => { const s2 = extrasSection(); return s2 && (s2.querySelector("[data-help-ok]") || s2.querySelector("[data-help-open]")); }));
+    };
+    wireExtrasHelp();
     const wireNewBtn = () => {
     const newBtn = document.getElementById("qz-rb-new");
     // Abrir el formulario sólo cambia la sección de preguntas extra (el botón

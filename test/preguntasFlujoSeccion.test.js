@@ -22,14 +22,28 @@ const between = (a, b) => { const i = reglas.indexOf(a); assert.ok(i >= 0, "no e
 
 test("repaintExtras: sólo cambia la sección de preguntas extra, la vuelve a conectar y respeta el foco de otra tarjeta", () => {
   const r = between("const repaintExtras = (focus) => {", "\n    };");
-  assert.match(r, /const sec = t && t\.closest\("section"\);/);
+  assert.match(r, /const sec = extrasSection\(\);/);
+  assert.match(reglas, /const extrasSection = \(\) => \{ const t = document\.getElementById\("qz-r-extras-t"\); return t \? t\.closest\("section"\) : null; \};/);
   assert.match(r, /sec\.outerHTML = extrasSectionHtml\(\);/, "sólo esa sección");
-  assert.match(r, /wireNewBtn\(\); wireBetEdit\(\); wireBetForm\(\); wireBetCards\(\);/, "con sus controles");
+  assert.match(r, /wireNewBtn\(\); wireBetEdit\(\); wireBetForm\(\); wireBetCards\(\); wireExtrasHelp\(\);/, "con sus controles y su ayuda");
+  assert.match(r, /if\(st\.form\)\{[\s\S]*st\.form\.text = ft\.value;[\s\S]*st\.form\.points = fp\.value;[\s\S]*st\.form\.closes = fc\.value;/, "lo escrito en el formulario se conserva");
   assert.match(r, /const typingElsewhere = .*!sec\.contains\(a\)/, "no le quita el foco a quien escribe en otra tarjeta");
   assert.match(r, /if\(typingElsewhere \|\| !focus\) return;/);
   assert.doesNotMatch(r.replace("if(!sec){ repaint(); return; }", ""), /\brepaint\(\)|setMeta|saveProtected\(/, "no redibuja todo ni guarda nada");
-  // La pantalla pinta la sección con la misma función.
-  assert.match(reglas, /\$\{extrasSectionHtml\(\)\}\s*\$\{gradeSectionHtml\(\)\}/);
+  // La pantalla pinta la sección con la misma función, DESPUÉS de conectar la
+  // ayuda del resto: su «Cómo funciona» sólo lo conecta wireExtrasHelp.
+  assert.match(reglas, /<div id="qz-r-extras-slot"><\/div>\s*\$\{gradeSectionHtml\(\)\}/);
+  const help = reglas.indexOf("wireHelp(body, repaint);");
+  const slot = reglas.indexOf("extrasSlot.outerHTML = extrasSectionHtml();");
+  assert.ok(help >= 0 && slot > help, "la sección entra después de wireHelp(body, …): sin manejadores repetidos");
+  assert.equal((reglas.match(/wireHelp\(/g) || []).length, 2, "la pantalla y la sección de preguntas, cada una una vez");
+});
+
+test("«Cómo funciona» de «Preguntas extra»: abrir o cerrar sólo repinta su sección", () => {
+  const w = between("const wireExtrasHelp = () => {", "\n    };");
+  assert.match(w, /wireHelp\(sec, \(\) => repaintExtras\(/, "su ayuda, sólo dentro de la sección");
+  assert.doesNotMatch(w, /wireHelp\(body|\brepaint\(\)/, "nunca toda la pantalla");
+  assert.match(reglas, /const wireExtrasHelp = [\s\S]*?\n    wireExtrasHelp\(\);/, "al pintar la pantalla");
 });
 
 test("plantilla, tipo y «Cancelar» de una pregunta nueva: sólo su sección, sin guardar", () => {
