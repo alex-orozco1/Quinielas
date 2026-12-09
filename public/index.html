@@ -9967,6 +9967,14 @@
     // Lo que esperaba los 700 ms ya no vale: se cancela antes de pintar, así la
     // barra no se queda en «Guardando…» si este cambio no manda nada.
     if(lgTimers[key]){ clearTimeout(lgTimers[key].t); delete lgTimers[key]; }
+    // Lo que espera en la cola (todavía sin salir) y ya no es lo que se ve
+    // (otro marcador, o uno incompleto) no se envía: se quita. Lo que ya salió
+    // no se cancela; su respuesta se aplica como siempre.
+    const queued = lgQueue.get(key);
+    if(queued && !(LG.isGoals(a) && LG.isGoals(b) && queued.value && queued.value.a === a && queued.value.b === b)){
+      lgQueue.delete(key);
+      if(!lgBusy(key)) lgSetSt(round.id, m.id, null);
+    }
     // Volver a lo aceptado sólo descarta el borrador si nada en la cola o en
     // camino puede dejar otro marcador en el servidor; si no, lo visible queda
     // pendiente y se manda para restaurarlo.

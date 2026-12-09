@@ -255,3 +255,47 @@ test("volver al valor aceptado mientras otro marcador va en camino: no se da por
   assert.deepEqual(app.accepted(ROUND, "m1"), { a: 2, b: 1 });
   assert.match(bar.innerHTML, /^✓ Todo guardado/);
 });
+
+// ---- Revisión de ba362a4: un marcador en la cola que ya no es lo escrito ----
+// Lo que espera en la cola (todavía sin salir) y ya no coincide con lo que se
+// ve no se envía. Lo que ya salió no se cancela.
+const drain = async (pending) => { while (pending.length) { const r = pending.shift(); r.resolve(ok(r.body.value)); await tick(); } };
+
+test("mismo partido: 2–1 en vuelo → 3–1 en cola → vuelve a 2–1 → confirma antes de 700 ms: queda 2–1", async () => {
+  const { app, requests, pending, bar } = harness();
+  app.as(P);
+  typeScore(app, "m1", 2, 1);
+  app.lgSaveAll(ROUND); await tick();                     // 2–1 en vuelo
+  typeScore(app, "m1", 3, 1);
+  await new Promise((r) => setTimeout(r, 750)); await tick(); // 3–1 entra a la cola
+  assert.deepEqual(sent(requests), ["m1 2-1"], "3–1 espera en la cola");
+  typeScore(app, "m1", 2, 1);                             // vuelve a 2–1
+  pending.shift().resolve(ok({ a: 2, b: 1 })); await tick(); // primera confirmación, antes de 700 ms
+  // Mientras algo pueda dejar 3–1 en el servidor, nunca «Todo guardado».
+  for (let i = 0; i < 4; i++) {
+    if (pending.some((r) => r.body.value.a === 3)) assert.doesNotMatch(bar.innerHTML, /Todo guardado/);
+    await drain(pending);
+    await new Promise((r) => setTimeout(r, 250)); await tick();
+  }
+  assert.deepEqual(sent(requests), ["m1 2-1"], "3–1 nunca sale");
+  assert.deepEqual(app.accepted(ROUND, "m1"), { a: 2, b: 1 });
+  assert.match(bar.innerHTML, /^✓ Todo guardado · 1 de 2/);
+});
+
+test("dos partidos: el segundo tenía 2–0 en la cola y se borra el cero: no sale ninguna petición suya", async () => {
+  const { app, requests, pending, bar } = harness();
+  app.as(P);
+  typeScore(app, "m1", 4, 4);
+  app.lgSaveAll(ROUND); await tick();                     // m1 en vuelo
+  typeScore(app, "m2", 2, 0);
+  app.lgSaveAll(ROUND); await tick();                     // m2 2–0 en la cola, sin salir
+  assert.deepEqual(sent(requests), ["m1 4-4"]);
+  app.input(ROUND, "m2", "b", "");                        // borra el cero
+  app.lgSaveAll(ROUND); await tick();
+  await drain(pending);                                   // se libera m1
+  await new Promise((r) => setTimeout(r, 750)); await tick();
+  assert.deepEqual(sent(requests), ["m1 4-4"], "nada del segundo partido");
+  assert.deepEqual(app.lgDraft(ROUND.id, "m2"), { a: "2", b: "" }, "el borrador incompleto se conserva");
+  assert.equal(app.accepted(ROUND, "m2"), null);
+  assert.match(bar.innerHTML, /^Falta un número en 1 partido/);
+});
