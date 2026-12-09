@@ -359,6 +359,8 @@
   #quiniela-root .lg-ok{ color:var(--pitch-light); font-weight:700; }
   #quiniela-root .lg-bad{ color:#9b2c22; font-weight:600; }
   #quiniela-root .lg-warn{ color:#7a5a12; font-weight:600; }
+  #quiniela-root .lg-savebar{ margin:6px 0 10px; display:flex; flex-direction:column; gap:8px; }
+  #quiniela-root .lg-savestate{ text-align:center; margin:0; }
   #quiniela-root .lg-result{ display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:8px; align-items:center; font-weight:700; }
   #quiniela-root .lg-result > span:first-child{ text-align:right; overflow-wrap:anywhere; }
   #quiniela-root .lg-result > span:last-child{ overflow-wrap:anywhere; }
@@ -8383,6 +8385,11 @@
           <button class="btn btn-gold btn-sm" data-picks-reload>Cargar mis pronósticos</button>
         </div>` : ``}
       <div id="qz-matches-${esc(round.id)}"></div>
+      ${lg && lgRules && lgRules.capture === "score" ? `
+        <div class="lg-savebar">
+          <p class="lg-savestate" id="qz-lg-savestate-${esc(round.id)}" role="status" aria-live="polite"></p>
+          <button type="button" class="btn btn-primary" id="qz-lg-save-${esc(round.id)}" style="width:100%;padding:14px;font-size:15px;">Guardar pronósticos</button>
+        </div>` : ``}
       <p class="muted" id="qz-savestatus-${esc(round.id)}" style="text-align:center;" role="status" aria-live="polite">${lg ? (lgRules && lgRules.capture === "score" ? "Cada partido se guarda solo cuando tiene los dos goles. «✓ Guardado» aparece cuando de verdad quedó guardado." : "Cada pronóstico se guarda solo al elegirlo. «✓ Guardado» aparece cuando de verdad quedó guardado.") : (myPicksLoadFailed ? "Todavía no puedes elegir: primero carga tus pronósticos guardados." : "Tus pronósticos de partidos se guardan solos apenas los eliges. «Pronóstico guardado» aparece cuando el servidor lo confirma.")}</p>
       ${lg ? `` : `<button class="btn btn-primary" data-save="${esc(round.id)}" style="width:100%;padding:14px;font-size:15px;" ${myPicksLoadFailed ? "disabled" : ""}>Guardar mis picks</button>`}
       ${jornadaBets.length ? `
@@ -9699,7 +9706,7 @@
   async function lgSend({ round, matchId, value, force, owner }){
     if(!lgSameOwner(owner)) return;
     const expected = force !== undefined ? force : lgAccepted(round, matchId);
-    const flight = { gen: owner.gen, key: round.id + "|" + matchId };
+    const flight = { gen: owner.gen, key: round.id + "|" + matchId, value };
     lgInFlightJobs.add(flight);
     let r;
     try{ r = await lgPost(owner, round, matchId, value, expected); } finally { lgInFlightJobs.delete(flight); }
@@ -9757,6 +9764,92 @@
     el.innerHTML = failed ? `<span>${failed} pronóstico${failed===1?"":"s"} sin guardar.</span> <button type="button" class="btn btn-ghost btn-sm" data-lg-retry-all="${esc(round.id)}">Reintentar todo</button>` : "";
     const btn = el.querySelector("[data-lg-retry-all]");
     if(btn) btn.addEventListener("click", () => lgRetryAll(round));
+    lgPaintSaveBar(round);
+  }
+  // «Guardar pronósticos» (liguilla con marcador exacto). El guardado sigue
+  // siendo automático por partido; el botón sólo manda YA lo pendiente sin
+  // volver a escribirlo: lo que espera los 700 ms, lo que falló (con lo que
+  // quedó capturado) y un marcador completo que no salió. Nunca resuelve un
+  // conflicto (eso se elige en el partido) ni manda un marcador incompleto, y
+  // con la jornada cerrada no envía nada. Cada envío lleva lo último que esta
+  // pestaña vio guardado (expected): el servidor rechaza si cambió o si cerró.
+  function lgSaveSummary(round){
+    const rid = round.id;
+    const c = { saving: 0, error: 0, unsent: 0, conflict: 0, incomplete: 0, saved: 0, total: round.matches.length, why: "" };
+    const flying = new Set([...lgInFlightJobs].filter(j => j.gen === lgGen).map(j => j.key));
+    const typed = (v) => String(v == null ? "" : v).trim() !== "";
+    round.matches.forEach(m => {
+      const k = rid + "|" + m.id;
+      const st = lgSt(rid, m.id);
+      const d = lgDraft(rid, m.id);
+      const accepted = lgAccepted(round, m.id);
+      if(accepted) c.saved++;
+      if(lgQueue.has(k) || flying.has(k) || lgTimers[k] || (st && st.st === "saving")){ c.saving++; return; }
+      if(st && st.st === "error"){ c.error++; if(!c.why) c.why = st.error || ""; return; }
+      if(st && st.st === "conflict"){ c.conflict++; return; }
+      if(!d) return;
+      const a = lgParseGoal(d.a), b = lgParseGoal(d.b);
+      if(LG.isGoals(a) && LG.isGoals(b)){ if(!(accepted && accepted.a === a && accepted.b === b)) c.unsent++; return; }
+      if(typed(d.a) || typed(d.b) || accepted) c.incomplete++;
+    });
+    return c;
+  }
+  function lgPaintSaveBar(round){
+    const el = document.getElementById("qz-lg-savestate-" + round.id);
+    const btn = document.getElementById("qz-lg-save-" + round.id);
+    if(!el || !btn) return;
+    const c = lgSaveSummary(round);
+    const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+    let html, cls;
+    if(c.saving){
+      html = "Guardando…"; cls = "muted";
+    } else {
+      const lines = [];
+      if(c.error) lines.push(`No se pudo guardar ${n(c.error, "pronóstico", "pronósticos")}${c.why ? ` (${esc(c.why.replace(/^No se guardó:\s*/, "").replace(/\.$/, ""))})` : ""}. Lo que escribiste sigue aquí: toca «Guardar pronósticos» para reintentar.`);
+      if(c.unsent) lines.push(`${n(c.unsent, "cambio", "cambios")} sin guardar: toca «Guardar pronósticos».`);
+      if(c.conflict) lines.push(`${n(c.conflict, "partido cambió", "partidos cambiaron")} desde otra sesión: elige en ${c.conflict === 1 ? "ese partido" : "cada uno"} cuál conservar. El botón no lo reemplaza.`);
+      if(c.incomplete) lines.push(`Falta un número en ${n(c.incomplete, "partido", "partidos")}: no se envía hasta que tenga los dos goles.`);
+      if(lines.length){ html = lines.join(" "); cls = c.error || c.unsent ? "lg-bad" : "lg-warn"; }
+      else if(myPicksLoadFailed){ html = "No pudimos cargar tus pronósticos guardados. Lo que guardes aquí no reemplaza lo que ya tengas: si algo cambió, te lo mostramos para elegir."; cls = "lg-warn"; }
+      else if(c.saved){ html = `✓ Todo guardado · ${c.saved} de ${n(c.total, "partido", "partidos")} con pronóstico.`; cls = "lg-ok"; }
+      else { html = "Todavía no tienes pronósticos guardados en esta jornada."; cls = "muted"; }
+    }
+    el.className = "lg-savestate " + cls;
+    el.innerHTML = html;
+    btn.setAttribute("aria-busy", c.saving ? "true" : "false");
+  }
+  // Ese mismo marcador ya va en camino o espera en la cola: enviarlo otra vez
+  // no cambia nada (por ejemplo, salir del campo justo después de que el
+  // guardado automático lo mandó). «Usar el mío» en cola (con `force`) tampoco
+  // se reemplaza.
+  function lgAlreadySending(k, value){
+    const same = (x) => !!x && typeof x === "object" && x.a === value.a && x.b === value.b;
+    const queued = lgQueue.get(k);
+    if(queued) return queued.force !== undefined || same(queued.value);
+    return [...lgInFlightJobs].some(j => j.gen === lgGen && j.key === k && same(j.value));
+  }
+  function lgSaveAll(round){
+    if(isRoundLocked(round)){ toast("Se cerró la quiniela justo ahora ⏱️"); renderJornada(document.getElementById("qz-main")); return; }
+    if(!lgOwnerNow()) return;
+    const rid = round.id;
+    const same = (x, y) => !!x && !!y && x.a === y.a && x.b === y.b;
+    // Lo que espera los 700 ms sale ya: se cancela la espera y abajo se envía
+    // lo último escrito de cada partido (una sola vez).
+    Object.keys(lgTimers).filter(k => k.startsWith(rid + "|")).forEach(k => { clearTimeout(lgTimers[k].t); delete lgTimers[k]; });
+    round.matches.forEach(m => {
+      const k = rid + "|" + m.id;
+      const st = lgSt(rid, m.id);
+      if(st && st.st === "conflict") return;
+      if(st && st.st === "error" && st.value != null){ lgEnqueue(round, m.id, st.value); return; }
+      const d = lgDraft(rid, m.id);
+      if(!d) return;
+      const a = lgParseGoal(d.a), b = lgParseGoal(d.b);
+      if(!(LG.isGoals(a) && LG.isGoals(b))) return;
+      const value = { a, b };
+      if(same(lgAccepted(round, m.id), value) || lgAlreadySending(k, value)) return;
+      lgEnqueue(round, m.id, value);
+    });
+    lgPaintSaveBar(round);
   }
   // El estado visible de UN partido, siempre desde lgState + lo aceptado.
   function lgStateHtml(round, m){
@@ -9789,6 +9882,7 @@
     return `<span class="muted">Sin pronóstico</span>`;
   }
   function lgPaintMatch(round, matchId){
+    lgPaintSaveBar(round);
     const el = document.getElementById("qz-lg-st-" + round.id + "-" + matchId);
     const m = round.matches.find(x => x.id === matchId);
     if(!el || !m) return;
@@ -9842,8 +9936,9 @@
     if(a === null || b === null || Number.isNaN(a) || Number.isNaN(b)) return;
     if(accepted && a === accepted.a && b === accepted.b) return;
     const owner = lgOwnerNow();
-    const go = () => { if(!lgSameOwner(owner)) return; const dd = lgDraft(round.id, m.id); if(!dd) return; const aa = lgParseGoal(dd.a), bb = lgParseGoal(dd.b); if(LG.isGoals(aa) && LG.isGoals(bb)) lgEnqueue(round, m.id, { a: aa, b: bb }); };
-    if(immediate) go(); else lgTimers[key] = { t: setTimeout(() => { delete lgTimers[key]; go(); }, 700), go };
+    const go = () => { if(!lgSameOwner(owner)) return; const dd = lgDraft(round.id, m.id); if(!dd) return; const aa = lgParseGoal(dd.a), bb = lgParseGoal(dd.b); if(LG.isGoals(aa) && LG.isGoals(bb) && !lgAlreadySending(round.id + "|" + m.id, { a: aa, b: bb })) lgEnqueue(round, m.id, { a: aa, b: bb }); };
+    if(immediate) go(); else lgTimers[key] = { t: setTimeout(() => { delete lgTimers[key]; go(); lgPaintSaveBar(round); }, 700), go };
+    lgPaintSaveBar(round);
   }
 
   // ---- participante: votar --------------------------------------------------
@@ -9903,6 +9998,8 @@
       });
     }
     lgPaintBanner(round);
+    const saveAll = document.getElementById("qz-lg-save-" + round.id);
+    if(saveAll) saveAll.addEventListener("click", () => lgSaveAll(round));
   }
 
   // ---- participante: cerrada --------------------------------------------------
