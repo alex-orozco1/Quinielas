@@ -848,7 +848,7 @@ test("Reglas · el guardado comprueba el tipo al empezar y otra vez después de 
   assert.ok(h.includes("if(betHasNoScope(editingBet) && f.scopeTouched) return true;"), "elegir un tipo para una pregunta sin tipo, con respuestas sin cargar, también se bloquea");
   assert.ok(h.includes("f.scope = editingBet.scope;\n        f.scopeTouched = false;"), "y el formulario vuelve a «sin tipo»");
   // El selector tampoco acepta el cambio aunque se quite el bloqueo del HTML.
-  assert.ok(r.includes('if(formTypeLocked()){ toast(BET_TYPE_LOCKED_MSG, 6000); repaint(); return; }'));
+  assert.ok(r.includes('if(formTypeLocked()){ toast(BET_TYPE_LOCKED_MSG, 6000); repaintExtras(scopeFocus); return; }'));
 });
 
 test("Reglas · «Editar» lleva el formulario a la vista bajo el menú fijo y pone el foco en «Pregunta»", () => {
@@ -859,7 +859,7 @@ test("Reglas · «Editar» lleva el formulario a la vista bajo el menú fijo y p
   assert.ok(show.includes('(hdr ? hdr.getBoundingClientRect().height : 0) - 12'), "descuenta el menú fijo");
   assert.ok(show.includes("field.focus({ preventScroll: true })"), "el foco no vuelve a mover la página");
   const edit = r.slice(r.indexOf('body.querySelectorAll("[data-rb-edit]")'));
-  assert.ok(edit.indexOf("repaint();\n      showReglasForm();") !== -1, "después de pintar el formulario");
+  assert.ok(edit.indexOf("repaintExtras();\n      showReglasForm();") !== -1, "después de pintar el formulario (sólo su sección, #56)");
 });
 
 test("Reglas · pregunta antigua sin tipo: el formulario no da por elegido ningún tipo; sólo al elegir uno se marca", () => {
@@ -894,7 +894,7 @@ test("Reglas · pregunta antigua sin tipo: el formulario no da por elegido ning�
 test("Reglas · guardar una pregunta antigua sin tocar su tipo la deja exactamente igual (sin tipo, sin cierre nuevo)", () => {
   const r = fn("async function renderAdminReglas(body, opts)");
   // #56: al elegir el tipo sólo se vuelve a pintar la sección de preguntas extra.
-  assert.ok(r.includes("st.form.scope = r.value; st.form.scopeTouched = true;\n      // Pregunta nueva: sólo su sección. Al editar, como antes.\n      if(st.form.id) repaint(); else repaintExtras("), "sólo un cambio del selector cuenta como elegir el tipo");
+  assert.ok(r.includes("st.form.scope = r.value; st.form.scopeTouched = true;\n      // Nueva o editada: sólo su sección.\n      repaintExtras(scopeFocus);"), "sólo un cambio del selector cuenta como elegir el tipo");
   assert.ok(r.includes("const keepNoScope = () => !!editingBet && betHasNoScope(editingBet) && !f.scopeTouched;"));
   assert.ok(r.includes("const untouchedNoScope = betHasNoScope(editingBet) && scope === editingBet.scope;"));
   assert.ok(r.includes("if(!untouchedNoScope) editingBet.scope = scope;"));
@@ -974,7 +974,8 @@ test("Reglas · tras un conflicto, el aviso queda dentro del formulario (escapad
 test("Reglas · si otra pestaña quitó la pregunta, guardar no la vuelve a crear como nueva", () => {
   const r = fn("async function renderAdminReglas(body, opts)");
   const save = r.slice(r.indexOf('const saveForm = document.getElementById("qz-rb-save");'));
-  const guard = 'if(f.id && !editingBet){ st.form = null; repaint(); toast(BET_GONE_MSG, 6000); return; }';
+  // #56: sin rehacer las demás tarjetas (sólo la lista y lo que depende de ella).
+  const guard = 'if(f.id && !editingBet){ st.form = null; repaintBetLists("qz-rb-new"); toast(BET_GONE_MSG, 6000); return; }';
   assert.ok(save.includes(guard), "antes de guardar");
   assert.ok(save.indexOf(guard) < save.indexOf("meta.customBets.push("), "antes del camino que crea una pregunta nueva");
   assert.ok(save.includes("if(st.form && st.form.id && !meta.customBets.some(b => b.id === st.form.id)){ st.form = null; repaint(); toast(BET_GONE_MSG, 6000); return; }"), "y tras un conflicto");

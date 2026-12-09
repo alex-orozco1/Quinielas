@@ -12602,19 +12602,34 @@
     // de la lista (no guardan nada escrito por el admin).
     const repaintAfterNewBet = (scope) => {
       repaintExtras("qz-rb-new");
-      if(scope === "temporada"){
-        const t = document.getElementById("qz-r-grade-t");
-        const old = t && t.closest("section");
-        const html = gradeSectionHtml();
-        if(old){ if(html) old.outerHTML = html; else old.remove(); }
-        else if(html){ const ex = document.getElementById("qz-r-extras-t"); if(ex) ex.closest("section").insertAdjacentHTML("afterend", html); }
-        wireGrade();
-      }
-      if(scope === "jornada"){
-        const when = document.getElementById("qz-r-when-jbets");
-        if(when){ when.innerHTML = whenJornadaHtml(); wireGoResults(); }
-      }
+      if(scope === "temporada") repaintGradeSection();
+      if(scope === "jornada") repaintWhenJornada();
     };
+    // Lo que depende de la lista (calificar las del torneo y la nota de las de
+    // cada jornada). Ninguna de las dos guarda nada escrito por el admin: las
+    // casillas de «¿Acertó?» se guardan al marcarlas.
+    const repaintGradeSection = () => {
+      const t = document.getElementById("qz-r-grade-t");
+      const old = t && t.closest("section");
+      const html = gradeSectionHtml();
+      if(old){ if(html) old.outerHTML = html; else old.remove(); }
+      else if(html){ const ex = document.getElementById("qz-r-extras-t"); if(ex) ex.closest("section").insertAdjacentHTML("afterend", html); }
+      wireGrade();
+    };
+    const repaintWhenJornada = () => {
+      const when = document.getElementById("qz-r-when-jbets");
+      if(when){ when.innerHTML = whenJornadaHtml(); wireGoResults(); }
+    };
+    // «Editar» y «Quitar» (o un conflicto que trajo la lista del servidor):
+    // la sección y lo que depende de su lista, sin las demás tarjetas.
+    const repaintBetLists = (focus) => {
+      repaintExtras(focus);
+      repaintGradeSection();
+      repaintWhenJornada();
+    };
+    // El foco vuelve al «Editar» de esa pregunta (o, si ya no está, a «+ Añadir
+    // otra pregunta»).
+    const betEditFocus = (id) => () => [...document.querySelectorAll("[data-rb-edit]")].find(x => x.dataset.rbEdit === id) || document.getElementById("qz-rb-new");
     // «Cómo funciona» de esta sección: abrirla o cerrarla sólo la vuelve a
     // pintar a ella; el foco queda en «Entendido» o, cerrada, en el enlace.
     // Antes de pintar, lo escrito en el formulario abierto pasa al estado para
@@ -12704,7 +12719,8 @@
       if(!bet) return;
       const tpl = EXTRA_TEMPLATES.find(t => t.text === bet.label && t.scope === bet.scope);
       st.form = { id: bet.id, template: tpl ? tpl.key : EXTRA_CUSTOM_KEY, text: bet.label, scope: bet.scope, points: String(bet.points), closes: bet.scope === "temporada" ? betFormCloses(bet) : "" };
-      repaint();
+      // Sólo su sección: lo escrito sin guardar en las demás tarjetas se queda.
+      repaintExtras();
       showReglasForm();
     }));
     };
@@ -12738,10 +12754,11 @@
     };
     body.querySelectorAll('input[name="qz-rb-scope"]').forEach(r => r.addEventListener("change", () => {
       keepTyped();
-      if(formTypeLocked()){ toast(BET_TYPE_LOCKED_MSG, 6000); repaint(); return; }
+      const scopeFocus = () => document.querySelector('#qz-rb-form input[name="qz-rb-scope"]:checked');
+      if(formTypeLocked()){ toast(BET_TYPE_LOCKED_MSG, 6000); repaintExtras(scopeFocus); return; }
       st.form.scope = r.value; st.form.scopeTouched = true;
-      // Pregunta nueva: sólo su sección. Al editar, como antes.
-      if(st.form.id) repaint(); else repaintExtras(() => document.querySelector('#qz-rb-form input[name="qz-rb-scope"]:checked'));
+      // Nueva o editada: sólo su sección.
+      repaintExtras(scopeFocus);
     }));
     const formRetry = document.getElementById("qz-rb-form-retry");
     if(formRetry) formRetry.addEventListener("click", () => {
@@ -12749,12 +12766,12 @@
       retryPicksLoad(formRetry, () => renderAdminReglas(body, { quick: true }), () => document.querySelector('#qz-rb-form fieldset.qz-scope:not([disabled]) input[name="qz-rb-scope"]:checked') || document.getElementById("qz-rb-text"));
     });
     const cancelForm = document.getElementById("qz-rb-cancel");
-    // Cancelar una pregunta nueva sólo descarta su borrador (no guarda nada) y
-    // el foco vuelve a «+ Añadir otra pregunta». Al editar, como antes.
+    // Cancelar sólo descarta el borrador de la pregunta (no guarda nada). El
+    // foco vuelve a «+ Añadir otra pregunta» o, al editar, a su «Editar».
     if(cancelForm) cancelForm.addEventListener("click", () => {
-      const isNew = !(st.form && st.form.id);
+      const editId = st.form && st.form.id;
       st.form = null;
-      if(isNew) repaintExtras("qz-rb-new"); else repaint();
+      repaintExtras(editId ? betEditFocus(editId) : "qz-rb-new");
     });
     const saveForm = document.getElementById("qz-rb-save");
     if(saveForm) saveForm.addEventListener("click", async () => {
@@ -12764,7 +12781,7 @@
       const editingBet = f.id ? meta.customBets.find(b => b.id === f.id) : null;
       // La quitaron desde otra pestaña o dispositivo: no se vuelve a crear como
       // pregunta nueva sin que el admin lo pida.
-      if(f.id && !editingBet){ st.form = null; repaint(); toast(BET_GONE_MSG, 6000); return; }
+      if(f.id && !editingBet){ st.form = null; repaintBetLists("qz-rb-new"); toast(BET_GONE_MSG, 6000); return; }
       const tpl = extraTemplate(f.template);
       const problem = extraQuestionProblem({ template: f.template, text: f.text, points: f.points }, meta.customBets.map(b => ({ key: b.id, text: b.label })), f.id);
       if(problem){ setupFieldError("qz-rb-err", problem); return; }
@@ -12783,7 +12800,7 @@
       const blockTypeChange = () => {
         f.scope = editingBet.scope;
         f.scopeTouched = false;
-        repaint();
+        repaintExtras("qz-rb-save");
         toast(BET_TYPE_LOCKED_MSG + " No se guardó nada.", 6000);
       };
       if(typeChangeBlocked()){ blockTypeChange(); return; }
@@ -12800,7 +12817,7 @@
       // It closed while this form was open: the close it had stays.
       if(scope === "temporada" && betCloseFixed(editingBet) && f.closes !== "" && parsePositiveInt(f.closes) !== editingBet.closesAtRound){
         f.closes = String(editingBet.closesAtRound);
-        repaint();
+        repaintExtras("qz-rb-save");
         toast("Esta pregunta acaba de cerrar: su cierre ya no se cambia. No se guardó nada.");
         return;
       }
@@ -12860,7 +12877,8 @@
         if(!result.reconciled) meta.customBets = snapshot;
         // Conflicto: la pestaña ya trae lo más reciente del servidor. El
         // formulario se repinta con eso, vuelve a la vista y el aviso queda
-        // dentro de él (no se pierde con el repintado).
+        // dentro de él (no se pierde con el repintado). (Aquí la reconciliación
+        // ya volvió a pintar toda la app: HOTFIX-001.)
         if(result.reconciled && (result.error === "bets_conflict" || result.error === "rounds_conflict")){
           if(st.form && st.form.id && !meta.customBets.some(b => b.id === st.form.id)){ st.form = null; repaint(); toast(BET_GONE_MSG, 6000); return; }
           if(st.form){ st.form.error = humanizeError(result.error, result); st.scrollToForm = true; }
@@ -12873,9 +12891,9 @@
       }
       st.form = null;
       toast(editingBet ? "✅ Listo, la pregunta quedó actualizada." : "✅ Listo, la pregunta quedó guardada.");
-      // Una pregunta nueva: la lista se actualiza con lo que confirmó el
-      // servidor, sin rehacer las demás tarjetas. Al editar, como antes.
-      if(editingBet) repaint(); else repaintAfterNewBet(scope);
+      // La lista se actualiza con lo que confirmó el servidor, sin rehacer las
+      // demás tarjetas. Al editar, el foco vuelve a su «Editar».
+      if(editingBet) repaintBetLists(betEditFocus(editingBet.id)); else repaintAfterNewBet(scope);
     });
     };
     wireBetForm();
@@ -12908,13 +12926,22 @@
       meta.participants.forEach(p => { if(p.customBetAnswers) delete p.customBetAnswers[bet.id]; });
       meta.rounds.forEach(r => { if(r.customBetResults) delete r.customBetResults[bet.id]; });
       const result = await setMetaWithError(meta);
+      // Un formulario abierto de otra pregunta conserva lo escrito; el de la
+      // que se quitó se cierra.
+      const keepOpenForm = () => {
+        keepExtrasDraft();
+        if(st.form && st.form.id && !meta.customBets.some(x => x.id === st.form.id)) st.form = null;
+      };
       if(!result.ok){
         if(!result.reconciled){ meta.customBets = betsBefore; meta.participants = participantsSnapshot; meta.rounds = roundsSnapshot; }
         toast(humanizeError(result.error, result));
         return;
       }
       toast("✅ Listo, la pregunta se quitó.");
-      repaint();
+      keepOpenForm();
+      // El foco: «+ Añadir otra pregunta» o, con un formulario abierto, la
+      // primera pregunta que queda (o ese formulario).
+      repaintBetLists(() => document.getElementById("qz-rb-new") || document.querySelector("[data-rb-edit]") || document.getElementById("qz-rb-text"));
     }));
     };
     wireBetCards();
