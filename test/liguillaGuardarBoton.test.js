@@ -64,7 +64,7 @@ function harness() {
     return {
       as(user, picks){ currentUser = user; currentUserPinCache = "1234"; myPicks = picks || {}; adoptPicksBase(user.id, myPicks); },
       input(round, matchId, side, v, immediate){ lgOnScoreInput(round, { id: matchId }, side, { value: String(v), setAttribute(){} }, !!immediate); },
-      lgSaveAll, lgSaveSummary, lgPaintSaveBar, lgSt, lgDraft,
+      lgSaveAll, lgSaveSummary, lgPaintSaveBar, lgSt, lgDraft, lgRetryAll, accepted: (round, mid) => lgAccepted(round, mid),
       timers(){ return Object.keys(lgTimers); },
     };
   `);
@@ -171,4 +171,87 @@ test("el guardado automático no reenvía el mismo marcador que ya va en camino"
   app.input(ROUND, "m1", "b", 2, true);                  // salir del campo («change»)
   await tick();
   assert.equal(requests.length, 1, "no se repite");
+});
+
+// ---- P2 de la revisión de 33cf5c8 -------------------------------------------
+// Respuestas demoradas a mano: cada petición queda pendiente hasta resolverla.
+const fail = () => ({ status: 0, json: async () => offline() });
+const sent = (requests) => requests.map((r) => `${r.body.matchId} ${r.body.value.a}-${r.body.value.b}`);
+const typeScore = (app, mid, a, b) => { app.input(ROUND, mid, "a", a); app.input(ROUND, mid, "b", b); };
+
+for (const [name, retry] of [["Guardar", (app) => app.lgSaveAll(ROUND)], ["Reintentar todo", (app) => app.lgRetryAll(ROUND)]]) {
+  test(`A falla → B completo → «${name}» envía B, no A`, async () => {
+    const { app, requests, pending } = harness();
+    app.as(P);
+    typeScore(app, "m1", 3, 0);
+    app.lgSaveAll(ROUND); await tick();                     // A va en camino
+    typeScore(app, "m1", 4, 1);                             // B, mientras A sigue en camino
+    pending.shift().resolve(fail()); await tick();          // A falla
+    assert.equal(app.lgSt(ROUND.id, "m1").st, "error");
+    retry(app); await tick();
+    assert.deepEqual(sent(requests).slice(1), ["m1 4-1"], "lo último escrito");
+    assert.equal(app.timers().length, name === "Guardar" ? 0 : app.timers().length);
+  });
+  test(`A falla → B incompleto → «${name}» no envía nada`, async () => {
+    const { app, requests, pending, bar } = harness();
+    app.as(P);
+    typeScore(app, "m1", 3, 0);
+    app.lgSaveAll(ROUND); await tick();
+    app.input(ROUND, "m1", "a", "");                        // borra un gol mientras A va en camino
+    pending.shift().resolve(fail()); await tick();
+    retry(app); await tick();
+    assert.deepEqual(sent(requests), ["m1 3-0"], "sólo A, que ya falló");
+    assert.match(bar.innerHTML, /^Falta un número en 1 partido/, "la barra dice lo que falta, no un reintento imposible");
+  });
+}
+
+test("el «Reintentar» de un partido usa el mismo criterio", () => {
+  const wire = sliceFn(html, "function lgWireStateButtons(el, round, m)");
+  assert.match(wire, /retry\.addEventListener\("click", \(\) => lgRetryMatch\(round, m\.id\)\)/);
+  assert.match(sliceFn(html, "function lgRetryAll(round)"), /lgRetryMatch\(round, mid\)/);
+});
+
+test("autoguardado pendiente → borrar un gol: la barra no se queda en «Guardando…»", async () => {
+  const { app, requests, bar } = harness();
+  app.as(P, { r_lg: { m1: "A", __score: { m1: { a: 2, b: 1 } } } });
+  app.input(ROUND, "m1", "a", 3);
+  assert.equal(bar.innerHTML, "Guardando…", "espera los 700 ms");
+  app.input(ROUND, "m1", "a", "");
+  assert.equal(app.timers().length, 0);
+  assert.notEqual(bar.innerHTML, "Guardando…");
+  assert.match(bar.innerHTML, /^Falta un número en 1 partido/);
+  await new Promise((r) => setTimeout(r, 750)); await tick();
+  assert.equal(requests.length, 0);
+});
+
+test("autoguardado pendiente → volver al valor aceptado: «Todo guardado» y nada se envía", async () => {
+  const { app, requests, bar } = harness();
+  app.as(P, { r_lg: { m1: "A", __score: { m1: { a: 2, b: 1 } } } });
+  app.input(ROUND, "m1", "a", 3);
+  assert.equal(bar.innerHTML, "Guardando…");
+  app.input(ROUND, "m1", "a", 2);
+  assert.equal(app.timers().length, 0);
+  assert.match(bar.innerHTML, /^✓ Todo guardado · 1 de 2/);
+  await new Promise((r) => setTimeout(r, 750)); await tick();
+  assert.equal(requests.length, 0);
+});
+
+test("volver al valor aceptado mientras otro marcador va en camino: no se da por guardado y se restaura", async () => {
+  const { app, requests, pending, bar } = harness();
+  app.as(P, { r_lg: { m1: "A", __score: { m1: { a: 2, b: 1 } } } });
+  typeScore(app, "m1", 3, 0);
+  app.lgSaveAll(ROUND); await tick();                     // 3-0 va en camino
+  typeScore(app, "m1", 2, 1);                             // vuelve a lo aceptado
+  assert.equal(bar.innerHTML, "Guardando…", "3-0 todavía puede quedar en el servidor");
+  assert.ok(app.lgDraft(ROUND.id, "m1"), "lo visible se conserva como pendiente");
+  await new Promise((r) => setTimeout(r, 750)); await tick();
+  pending.shift().resolve(ok({ a: 3, b: 0 })); await tick();
+  assert.deepEqual(app.accepted(ROUND, "m1"), { a: 3, b: 0 }, "el servidor quedó con 3-0");
+  assert.equal(bar.innerHTML, "Guardando…", "no es «Todo guardado»: se ve 2-1");
+  assert.notEqual(app.lgSt(ROUND.id, "m1").st, "saved");
+  assert.deepEqual(sent(requests), ["m1 3-0", "m1 2-1"], "lo visible se manda para restaurarlo");
+  assert.deepEqual(requests[1].body.expected, { a: 3, b: 0 }, "sobre lo que el servidor tiene");
+  pending.shift().resolve(ok({ a: 2, b: 1 })); await tick();
+  assert.deepEqual(app.accepted(ROUND, "m1"), { a: 2, b: 1 });
+  assert.match(bar.innerHTML, /^✓ Todo guardado/);
 });

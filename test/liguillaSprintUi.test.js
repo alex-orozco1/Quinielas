@@ -28,7 +28,8 @@ test("UI · votar en liguilla: autoguardado por partido, sin botón global; vac�
   assert.ok(ui.includes('${lg ? `` : `<button class="btn btn-primary" data-save='));
   assert.ok(ui.includes('if(t === "") return null;'), "vacío no se lee como 0");
   assert.ok(ui.includes("if(a === null || b === null || Number.isNaN(a) || Number.isNaN(b)) return;"), "incompleto no se envía");
-  assert.ok(/lgSetSt\(round\.id, matchId, \{ st: "saved", at: r\.acceptedAt \}\)/.test(ui), "«Guardado» sólo tras la respuesta del servidor");
+  // …y sólo si no queda otro marcador de ese partido en la cola (#59).
+  assert.ok(/if\(r\.status === 200 && r\.ok\)\{\s*lgSetAccepted\(round, matchId, r\.value\);[\s\S]{0,160}lgSetSt\(round\.id, matchId, lgQueue\.has\(round\.id \+ "\|" \+ matchId\) \? \{ st: "saving" \} : \{ st: "saved", at: r\.acceptedAt \}\)/.test(ui), "«Guardado» sólo tras la respuesta del servidor");
   assert.ok(ui.includes('r.status === 409 && r.error === "pick_conflict"'), "otra sesión no se pisa");
   assert.ok(ui.includes('r.error === "round_locked"'), "cierre: aceptado frente a rechazado");
 });
