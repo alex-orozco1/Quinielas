@@ -8109,12 +8109,17 @@
     }
     return parts.join(" · ");
   }
-  // De quién y de qué estado es una clasificación: la sesión (generación,
-  // quiniela, participante) y los resultados que la producen.
+  // De quién y de qué datos es una clasificación: la sesión (generación,
+  // quiniela, participante) y todo lo que la Tabla usa para puntuar —ajustes
+  // (puntos por acierto), jornadas (resultados, reglas de liguilla, cierres),
+  // preguntas, participantes y penalización—. Si cambia cualquiera, la
+  // guardada ya no vale.
   function jornadaRankKey(){
     if(!currentUser || !meta) return "";
-    const res = meta.rounds.filter(r => r.resultsPublished).map(r => r.id + ":" + JSON.stringify(r.results || {}) + JSON.stringify(r.scores || {}) + JSON.stringify(r.customBetResults || {})).join("|");
-    return [lgGen, SLUG, currentUser.id, meta.roundsRevision, meta.betsRevision, meta.participantsRevision, res].join("#");
+    const rounds = meta.rounds || [];
+    return JSON.stringify([lgGen, SLUG, currentUser.id, meta.settings || null, rounds, meta.customBets || null,
+      meta.paymentPenalty || null, meta.participants || null, meta.liguillaLocks || null,
+      rounds.filter(r => isRoundLocked(r)).map(r => r.id)]);
   }
   let jornadaRank = { key: null, line: "" };
   let jornadaRankToken = 0;
@@ -8125,8 +8130,11 @@
     const token = ++jornadaRankToken;
     try{ await ensureAllPicksLoaded(); }catch(e){ return; }
     // Respuesta tardía: otra lectura más nueva, otra sesión o ya no es esta vista.
-    if(token !== jornadaRankToken || jornadaRankKey() !== key || !main.isConnected || activeTab !== "jornada") return;
-    jornadaRank = { key, line: allPicksLoadFailed ? "" : jornadaRankFromTable() };
+    if(token !== jornadaRankToken || jornadaRankKey() !== key || !main || !main.isConnected || activeTab !== "jornada") return;
+    // Una lectura fallida no se guarda como válida: sin línea, y se vuelve a
+    // intentar la próxima vez que se dibuje Jornada (no en cada tecla).
+    if(allPicksLoadFailed){ jornadaRank = { key: null, line: "" }; paintJornadaSummary(); return; }
+    jornadaRank = { key, line: jornadaRankFromTable() };
     paintJornadaSummary();
   }
   function paintJornadaSummary(){
@@ -8150,7 +8158,7 @@
     const next = visibleRounds().map(r => new Date(r.deadline).getTime()).filter(t => Number.isFinite(t) && t > now).sort((a, b) => a - b)[0];
     if(next == null) return;
     const wait = Math.min(next - now + 250, 3600e3);
-    jornadaSummaryTimer = setTimeout(() => { jornadaSummaryTimer = null; paintJornadaSummary(); scheduleJornadaSummaryTick(); }, wait);
+    jornadaSummaryTimer = setTimeout(() => { jornadaSummaryTimer = null; paintJornadaSummary(); refreshJornadaRank(document.getElementById("qz-main")); scheduleJornadaSummaryTick(); }, wait);
   }
 
   function currentRoundContext(){

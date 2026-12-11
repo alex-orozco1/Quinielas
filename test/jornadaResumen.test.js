@@ -162,7 +162,8 @@ function app2(S) {
     const lgAccepted = (r, mid) => (S.lgAccepted || {})[mid] || null, lgUnsavedKeys = () => new Set(S.lgUnsaved || []);
     const lgScoreText = (s) => s ? s.a + "–" + s.b : "";
     const picksPendingFor = () => S.pending || 0;
-    const ensureAllPicksLoaded = () => new Promise((res) => { S.resolveLoad = res; });
+    // Cada lectura queda pendiente; S.resolveLoad(false) la hace fallar (como la real).
+    const ensureAllPicksLoaded = () => new Promise((res) => { S.loads = (S.loads || 0) + 1; S.resolveLoad = (ok = true) => { allPicksLoadFailed = !ok; res(); }; });
     const setTimeout = (fn, ms) => { S.timeouts.push({ fn, ms }); return S.timeouts.length; }, clearTimeout = () => {};
     const document = { getElementById: (id) => S.dom[id] || null };
     ${PTS}
@@ -257,4 +258,41 @@ test("la posición se calcula una vez por carga: escribir o repintar no recalcul
   b.setSession(1, "slug", "otra");
   S2.resolveLoad(); await late;
   assert.doesNotMatch(S2.dom["qz-jornada-summary"].innerHTML, /Vas/, "no se pinta en la sesión nueva");
+});
+
+
+// ---- Revisión de e16c720: «Cómo voy» ----------------------------------------
+test("la clasificación guardada se descarta cuando cambia un dato que la Tabla usa para puntuar (puntos por acierto 1 → 7)", async () => {
+  const box = { hidden: true, innerHTML: "", isConnected: true };
+  const roundsWith = [official[0], R("r3", 3, NOW + 3600e3)];
+  const S = state({ rounds: roundsWith, standings: [{ id: "ana", pts: 3 }, { id: "beto", pts: 1 }], dom: { "qz-jornada-summary": box } });
+  S.meta.settings = { pointsPerCorrectPick: 1 };
+  const a = app2(S); const main = { isConnected: true };
+  let p = a.refresh(main); S.resolveLoad(); await p;
+  assert.match(box.innerHTML, /Vas 2\.º · 1 pt</);
+  // El admin cambia la regla en esta misma sesión; la Tabla ya puntúa con 7.
+  S.meta.settings.pointsPerCorrectPick = 7; S.standings = [{ id: "beto", pts: 7 }, { id: "ana", pts: 3 }];
+  a.paintJornadaSummary();
+  assert.doesNotMatch(box.innerHTML, /1 pt/, "el valor anterior ya no se muestra");
+  p = a.refresh(main);
+  assert.equal(S.loads, 2, "se vuelve a pedir");
+  S.resolveLoad(); await p;
+  assert.match(box.innerHTML, /Vas 1\.º · 7 pts</);
+});
+
+test("una lectura fallida no se guarda como válida: al volver a Jornada se reintenta y la posición reaparece; no se reintenta en cada tecla", async () => {
+  const box = { hidden: true, innerHTML: "", isConnected: true };
+  const roundsWith = [official[0], R("r3", 3, NOW + 3600e3)];
+  const S = state({ rounds: roundsWith, standings: table(4), dom: { "qz-jornada-summary": box } });
+  const a = app2(S); const main = { isConnected: true };
+  let p = a.refresh(main); S.resolveLoad(false); await p;    // falla la primera consulta
+  assert.doesNotMatch(box.innerHTML, /Vas/);
+  for (let i = 0; i < 5; i++) a.paintJornadaSummary();      // escribir pronósticos
+  assert.equal(S.loads, 1, "no se reintenta en cada tecla");
+  p = a.refresh(main);                                       // vuelve a Jornada
+  assert.equal(S.loads, 2, "se reintenta al volver");
+  S.resolveLoad(true); await p;
+  assert.match(box.innerHTML, /Vas 5\.º · 4 pts · a 3 puntos del podio/);
+  await a.refresh(main);                                     // mismos datos: se reutiliza
+  assert.equal(S.loads, 2);
 });
