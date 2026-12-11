@@ -163,7 +163,10 @@ function app2(S) {
     const lgScoreText = (s) => s ? s.a + "–" + s.b : "";
     const picksPendingFor = () => S.pending || 0;
     // Cada lectura queda pendiente; S.resolveLoad(false) la hace fallar (como la real).
-    const ensureAllPicksLoaded = () => new Promise((res) => { S.loads = (S.loads || 0) + 1; S.resolveLoad = (ok = true) => { allPicksLoadFailed = !ok; res(); }; });
+    // Lectura compartida (la misma que usan Tabla y Jornada): cada una que
+    // termina queda numerada, con su resultado y los datos con que se hizo.
+    let allPicksLoadSeq = 0, allPicksLoadSig = null;
+    const ensureAllPicksLoaded = () => new Promise((res) => { S.loads = (S.loads || 0) + 1; S.resolveLoad = (ok = true) => { allPicksLoadFailed = !ok; allPicksLoadSeq++; allPicksLoadSig = typeof jornadaRankKey === "function" ? jornadaRankKey() : null; res(); }; });
     const setTimeout = (fn, ms) => { S.timeouts.push({ fn, ms }); return S.timeouts.length; }, clearTimeout = () => {};
     const document = { getElementById: (id) => S.dom[id] || null };
     ${PTS}
@@ -176,7 +179,8 @@ function app2(S) {
       refresh: typeof refreshJornadaRank === "function" ? refreshJornadaRank : null,
       tick: typeof scheduleJornadaSummaryTick === "function" ? scheduleJornadaSummaryTick : null,
       setSession(gen, slug, uid){ lgGen = gen; SLUG = slug; currentUser = { id: uid }; },
-      jornadaSummaryLine2: () => jornadaRankFromTable() };
+      jornadaSummaryLine2: () => jornadaRankFromTable(),
+      load: () => ensureAllPicksLoaded() };
   `);
   return f(S);
 }
@@ -295,4 +299,44 @@ test("una lectura fallida no se guarda como válida: al volver a Jornada se rein
   assert.match(box.innerHTML, /Vas 5\.º · 4 pts · a 3 puntos del podio/);
   await a.refresh(main);                                     // mismos datos: se reutiliza
   assert.equal(S.loads, 2);
+});
+
+
+// ---- Revisión de eed6bd4: Jornada → Tabla → Jornada --------------------------
+test("Tabla lee pronósticos más recientes (2.º · 1 pt → 1.º · 3 pts): al volver, Jornada usa esa lectura sin otra consulta", async () => {
+  const box = { hidden: true, innerHTML: "", isConnected: true };
+  const roundsWith = [official[0], R("r3", 3, NOW + 3600e3)];
+  const S = state({ rounds: roundsWith, standings: [{ id: "ana", pts: 2 }, { id: "beto", pts: 1 }], dom: { "qz-jornada-summary": box } });
+  const a = app2(S); const main = { isConnected: true };
+  let p = a.refresh(main); S.resolveLoad(); await p;
+  assert.match(box.innerHTML, /Vas 2\.º · 1 pt</);
+  // En Tabla: otra lectura, con pronósticos más recientes (mismas reglas y resultados).
+  S.standings = [{ id: "beto", pts: 3 }, { id: "ana", pts: 2 }];
+  p = a.load(); S.resolveLoad(true); await p;
+  assert.equal(S.loads, 2);
+  await a.refresh(main);                                    // vuelve a Jornada
+  assert.equal(S.loads, 2, "sin otra consulta: la lectura válida ya está");
+  assert.match(box.innerHTML, /Vas 1\.º · 3 pts</);
+  for (let i = 0; i < 5; i++) a.paintJornadaSummary();      // teclear
+  assert.equal(S.loads, 2);
+});
+
+test("Jornada carga bien, la siguiente consulta de Tabla falla: la posición anterior no se presenta como vigente; al volver con conexión se recupera", async () => {
+  const box = { hidden: true, innerHTML: "", isConnected: true };
+  const roundsWith = [official[0], R("r3", 3, NOW + 3600e3)];
+  const S = state({ rounds: roundsWith, standings: table(4), dom: { "qz-jornada-summary": box } });
+  const a = app2(S); const main = { isConnected: true };
+  let p = a.refresh(main); S.resolveLoad(); await p;
+  assert.match(box.innerHTML, /Vas 5\.º/);
+  p = a.load(); S.resolveLoad(false); await p;              // falla la consulta de Tabla
+  a.paintJornadaSummary();
+  assert.doesNotMatch(box.innerHTML, /Vas/, "la anterior ya no se muestra como vigente");
+  for (let i = 0; i < 5; i++) a.paintJornadaSummary();      // teclear: sin reintentos
+  assert.equal(S.loads, 2);
+  p = a.refresh(main);                                      // vuelve a Jornada: reintento
+  assert.equal(S.loads, 3);
+  S.resolveLoad(true); await p;
+  assert.match(box.innerHTML, /Vas 5\.º · 4 pts · a 3 puntos del podio/);
+  await a.refresh(main);                                    // mismo estado: nada más
+  assert.equal(S.loads, 3);
 });
