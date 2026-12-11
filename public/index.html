@@ -3566,6 +3566,14 @@
   // de Jornada sabe si la de Tabla es más nueva o si la última falló.
   let allPicksLoadSeq = 0;
   let allPicksLoadSig = null;
+  // Cada consulta captura al INICIAR el contexto (sesión, quiniela y datos de
+  // clasificación: jornadaRankKey). Una en camino sólo se reutiliza para el
+  // mismo contexto, y una respuesta sólo se aplica si es de la consulta más
+  // nueva: una vieja que llega tarde no sobrescribe nada, ni con éxito ni con
+  // fallo.
+  let allPicksLoadInFlightCtx = null;
+  let allPicksReadStarted = 0;
+  let allPicksAppliedRead = 0;
   let activeTab = "jornada";
   let adminSubTab = "rondas";
   let ownerUnlocked = false;
@@ -4396,8 +4404,11 @@
     else if(bottom > window.innerHeight - 8) window.scrollBy({ top: Math.min(bottom - window.innerHeight + 12, top - hb - 12), behavior: "instant" });
   }
   async function ensureAllPicksLoaded(){
-    if(allPicksLoadInFlight) return allPicksLoadInFlight;
-    allPicksLoadInFlight = (async () => {
+    const ctx = typeof jornadaRankKey === "function" ? jornadaRankKey() : null;
+    if(allPicksLoadInFlight && allPicksLoadInFlightCtx === ctx) return allPicksLoadInFlight;
+    const readId = typeof allPicksReadStarted === "number" ? ++allPicksReadStarted : 0;
+    const newest = () => typeof allPicksAppliedRead !== "number" || readId > allPicksAppliedRead;
+    const run = (async () => {
       try{
         const isAdmin = !!(currentUser && currentUser.isAdmin);
         const cred = isAdmin ? adminOrOwnerCred() : currentUserPinCache;
@@ -4432,22 +4443,27 @@
             if(parsed.missing.some(id => freshIds.has(id))) throw new Error("picks-batch incompleto");
           }
         }
+        if(!newest()) return;   // ya se aplicó una consulta más nueva
         allPicksCache = parsed.picks;
         allPicksLoadFailed = false;
       }catch(e){
         console.error("ensureAllPicksLoaded (batch) failed", e);
+        if(!newest()) return;   // su fallo tampoco borra la vigente
         allPicksCache = {};
         allPicksLoadFailed = true;
       }
       if(typeof allPicksLoadSeq === "number"){
+        allPicksAppliedRead = readId;
         allPicksLoadSeq++;
-        allPicksLoadSig = typeof jornadaRankKey === "function" ? jornadaRankKey() : null;
+        allPicksLoadSig = ctx;   // el contexto con que se INICIÓ
       }
     })();
+    allPicksLoadInFlight = run;
+    allPicksLoadInFlightCtx = ctx;
     try{
-      return await allPicksLoadInFlight;
+      return await run;
     }finally{
-      allPicksLoadInFlight = null;
+      if(allPicksLoadInFlight === run){ allPicksLoadInFlight = null; allPicksLoadInFlightCtx = null; }
     }
   }
 
@@ -8154,10 +8170,10 @@
     try{ await ensureAllPicksLoaded(); }catch(e){ return; }
     // Respuesta tardía: otra lectura más nueva, otra sesión o ya no es esta vista.
     if(token !== jornadaRankToken || jornadaRankKey() !== key || !main || !main.isConnected || activeTab !== "jornada") return;
-    // Una lectura fallida no se guarda como válida: sin línea, y se vuelve a
-    // intentar la próxima vez que se dibuje Jornada (no en cada tecla).
-    if(allPicksLoadFailed){ jornadaRank = { key: null, seq: -1, line: "" }; paintJornadaSummary(); return; }
-    jornadaRank = { key, seq: allPicksLoadSeq, line: jornadaRankFromTable() };
+    // La vigencia la decide jornadaRankCurrent: la última consulta aplicada,
+    // iniciada con el contexto de ahora y sin fallo. Una fallida no deja línea
+    // y se vuelve a intentar la próxima vez que se dibuje Jornada (no en cada
+    // tecla).
     paintJornadaSummary();
   }
   function paintJornadaSummary(){

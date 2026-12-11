@@ -340,3 +340,104 @@ test("Jornada carga bien, la siguiente consulta de Tabla falla: la posición ant
   await a.refresh(main);                                    // mismo estado: nada más
   assert.equal(S.loads, 3);
 });
+
+// ---- Revisión de 27fa6e8: contexto de cada lectura ---------------------------
+// Ejecuta el cargador REAL (ensureAllPicksLoaded + picksBatchFromResponse) con
+// el bloque del resumen, un fetch controlado y una Tabla simulada que suma un
+// punto por cada «A» guardada en r1.
+const LOADER = sliceFn(html, "async function ensureAllPicksLoaded()");
+const PARSE = sliceFn(html, "function picksBatchFromResponse(body, requestedIds)");
+function app3(S) {
+  S.reqs = [];
+  const f = new Function("S", `
+    let currentUser = S.user, meta = S.meta, myPicks = S.myPicks, myPicksBase = S.base, myPicksLoadFailed = false;
+    let myPicksBaseOwner = "slug|" + S.user.id;
+    let SLUG = "slug", activeTab = "jornada", lgGen = 0, currentUserPinCache = "2468";
+    let allPicksCache = {}, allPicksLoadFailed = false, allPicksLoadInFlight = null;
+    let allPicksLoadSeq = 0, allPicksLoadSig = null, allPicksLoadInFlightCtx = null, allPicksReadStarted = 0, allPicksAppliedRead = 0;
+    const picksOwnerKey = (pid) => "slug|" + pid, picksJson = (v) => JSON.stringify(v === undefined ? null : v);
+    const serverNow = () => S.now, isLg = () => false, roundTitle = () => "";
+    const isRoundLocked = (r) => new Date(r.deadline).getTime() <= S.now;
+    const visibleRounds = () => meta.rounds, classifyRound = (r) => isRoundLocked(r) ? "envivo" : "porjugar";
+    const tableShowsScores = () => meta.rounds.some(r => r.resultsPublished);
+    const standingsList = () => meta.participants.map(p => ({ id: p.id, pts: Object.values(((allPicksCache[p.id] || {}).r1) || {}).filter(v => v === "A").length })).sort((a, b) => b.pts - a.pts);
+    const tzShortName = () => "GMT-6", fmtWhenTz = () => "FECHA", esc = (s) => String(s);
+    const lgQueue = new Map(), lgTimers = {}, lgInFlightJobs = new Set();
+    const lgSt = () => null, lgDraft = () => null, lgAccepted = () => null, lgParseGoal = () => null, lgScoreText = () => "";
+    const LG = { isGoals: () => false };
+    const picksPendingFor = () => 0;
+    const adminOrOwnerCred = () => null, currentMetaKey = () => "quiniela:slug:meta";
+    const setAuthHeaders = (h) => h;
+    const kvGet = async () => ({ found: true, value: meta });
+    const console = { error(){} };
+    const fetch = (url, o) => new Promise((resolve) => {
+      const ids = JSON.parse(o.body).participantIds;
+      S.reqs.push({ ids, ok: () => resolve({ ok: true, json: async () => ({ ok: true, picks: Object.fromEntries(ids.map(id => [id, S.server[id] || {}])) }) }),
+        fail: () => resolve({ ok: false, status: 500, json: async () => ({}) }) });
+    });
+    const setTimeout = () => 0, clearTimeout = () => {};
+    const document = { getElementById: (id) => S.dom[id] || null };
+    ${PTS}
+    ${DENSE}
+    ${PARSE}
+    ${LOADER}
+    ${BLOCK}
+    return { refresh: refreshJornadaRank, paint: paintJornadaSummary, load: () => ensureAllPicksLoaded(),
+      cache: () => allPicksCache, failed: () => allPicksLoadFailed };
+  `);
+  return f(S);
+}
+const r1 = (n) => ({ r1: Object.fromEntries(["a1", "a2", "a3"].map((m, i) => [m, i < n ? "A" : "B"])) });
+const ctx = () => {
+  const box = { hidden: true, innerHTML: "", isConnected: true };
+  const S = state({ rounds: [official[0], R("r3", 3, NOW + 3600e3)], dom: { "qz-jornada-summary": box } });
+  S.meta.participants = [{ id: "carla", name: "Carla" }, { id: "beto", name: "Beto" }];
+  S.server = { carla: r1(1), beto: r1(2), ana: r1(3) };
+  return { S, box, main: { isConnected: true } };
+};
+const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
+const line = (box) => (box.innerHTML.match(/id="qz-js-line2">([^<]*)</) || [])[1] || "(sin línea)";
+
+test("una consulta en camino de otro grupo no se reutiliza; el lote viejo no da posición al grupo nuevo", async () => {
+  const { S, box, main } = ctx(); const a = app3(S);
+  const p1 = a.refresh(main); await flush();
+  assert.deepEqual(S.reqs.map((r) => r.ids), [["carla", "beto"]]);
+  S.meta.participants.push({ id: "ana", name: "Ana" });   // se añade Ana antes de la respuesta
+  const p2 = a.refresh(main); await flush();               // vuelve a Jornada
+  assert.deepEqual(S.reqs.map((r) => r.ids), [["carla", "beto"], ["carla", "beto", "ana"]], "una consulta nueva que incluye a Ana");
+  S.reqs[0].ok(); await flush(); a.paint();                // llega el lote viejo
+  assert.equal(line(box), "(sin línea)", "el lote de Beto y Carla no da posición al grupo con Ana");
+  S.reqs[1].ok(); await flush(); await p1; await p2; a.paint();
+  assert.equal(line(box), "Vas 2.º · 2 pts", "con la lectura que incluye a Ana (Ana 3, Beto 2, Carla 1)");
+  assert.ok(a.cache().ana, "la lectura vigente incluye a Ana");
+});
+
+test("si el lote viejo termina después del nuevo, no borra ni reemplaza la posición correcta (ni su éxito ni su fallo)", async () => {
+  for (const late of ["ok", "fail"]) {
+    const { S, box, main } = ctx(); const a = app3(S);
+    a.refresh(main); await flush();
+    S.meta.participants.push({ id: "ana", name: "Ana" });
+    a.refresh(main); await flush();
+    S.reqs[1].ok(); await flush(); a.paint();                // el nuevo primero
+    assert.equal(line(box), "Vas 2.º · 2 pts");
+    S.reqs[0][late](); await flush(); a.paint();             // el viejo, tarde
+    assert.equal(line(box), "Vas 2.º · 2 pts", `lote viejo ${late}`);
+    assert.ok(a.cache().ana, "la lectura vigente sigue siendo la que incluye a Ana");
+    assert.equal(a.failed(), false);
+  }
+});
+
+test("se conservan las garantías: sin consulta extra al volver de Tabla con datos vigentes; ningún reintento por tecla", async () => {
+  const { S, box, main } = ctx(); const a = app3(S);
+  a.refresh(main); await flush(); S.reqs[0].ok(); await flush();
+  assert.equal(line(box), "Vas 1.º · 2 pts");
+  const tabla = a.load(); await flush(); S.reqs[1].ok(); await tabla; // Tabla, mismo contexto
+  await a.refresh(main); await flush();
+  assert.equal(S.reqs.length, 2, "volver de Tabla: sin otra consulta");
+  for (let i = 0; i < 5; i++) a.paint();
+  assert.equal(S.reqs.length, 2, "teclear: sin consultas");
+  const t2 = a.load(); await flush(); S.reqs[2].fail(); await t2;      // falla la de Tabla
+  for (let i = 0; i < 5; i++) a.paint();
+  assert.equal(line(box), "(sin línea)");
+  assert.equal(S.reqs.length, 3, "sin reintento por tecla");
+});
