@@ -347,6 +347,16 @@ test("#35 · al cerrar el torneo, lo que se estaba escribiendo era del torneo qu
   assert.ok(body.includes("renderAdminRondas._editingId = null;") && body.includes("renderAdminRondas._draft = null;"));
 });
 
+test("#49 + #59 · al terminar el torneo, lo propio de esta pestaña (pronósticos, cola y borradores de liguilla, respuestas a medias) se reinicia y se vuelve a leer", () => {
+  const body = extractFunctionBody(indexSrc, "async function finishClose(r)");
+  const fresh = body.indexOf("adoptFreshMeta(meta, fresh)");
+  const answers = body.indexOf("window.sessionStorage.removeItem(answerDraftKey());");
+  const reset = body.indexOf("lgResetSession();");
+  const reread = body.indexOf("myPicks = await lgReadPicks(currentUser.id);");
+  const paint = body.indexOf("renderApp();");
+  assert.ok(fresh !== -1 && fresh < answers && answers < reset && reset < reread && reread < paint, "antes de pintar el torneo nuevo");
+});
+
 test("#35 · cambiar de usuario: quien entra después en la misma pestaña empieza en blanco", () => {
   const at = indexSrc.indexOf('document.getElementById("qz-switch-user").addEventListener("click"');
   const handler = indexSrc.slice(at, indexSrc.indexOf("});", at));

@@ -24,6 +24,10 @@
 
 ---
 
+<p align="center">
+  📚 <strong>Documentación en español:</strong> <a href="docs/README.md">arquitectura, flujos, desarrollo, operación y estado</a>.
+</p>
+
 ## 📖 About
 
 Qracks is a lightweight platform for running private sports prediction pools with friends, coworkers, or communities.

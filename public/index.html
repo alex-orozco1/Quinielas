@@ -173,6 +173,22 @@
   }
   #quiniela-root .qz-help-btn{ width:30px; height:30px; flex-shrink:0; }
   #quiniela-root .qz-tab + .qz-tab{ margin-left:14px; }
+  /* Menú principal (sólo el del encabezado; los filtros de Jornada y las
+     subpestañas de Admin también usan .qz-tabs y no cambian): las pestañas que
+     la persona puede ver se reparten el ancho, cada una con su área pulsable
+     completa y la activa resaltada, sin añadir altura. */
+  #quiniela-root .qz-tabs--main{ gap:4px; }
+  #quiniela-root .qz-tabs--main .qz-tab{
+    flex:1 1 0; min-width:0; display:inline-flex; align-items:center; justify-content:center;
+    padding:8px 6px; border-radius:8px 8px 0 0; text-align:center;
+  }
+  #quiniela-root .qz-tabs--main .qz-tab + .qz-tab{ margin-left:0; }
+  /* El punto de «Te faltan votos» nunca se encoge al repartir el ancho. */
+  #quiniela-root .qz-tabs--main .qz-dot{ flex:none; }
+  @media (max-width:360px){ #quiniela-root .qz-tabs--main .qz-tab{ padding-left:2px; padding-right:2px; } }
+  #quiniela-root .qz-tabs--main .qz-tab:hover{ color:var(--chalk); background:rgba(247,245,236,0.06); }
+  #quiniela-root .qz-tabs--main .qz-tab.active{ background:rgba(247,245,236,0.12); }
+  #quiniela-root .qz-tabs--main .qz-tab:focus-visible{ outline:2px solid var(--gold); outline-offset:-2px; }
 
   /* UX-001: with the scrollbar hidden above, this is the only cue that a tab
      bar has more tabs off-screen — a soft fade at whichever edge still has
@@ -343,6 +359,8 @@
   #quiniela-root .lg-ok{ color:var(--pitch-light); font-weight:700; }
   #quiniela-root .lg-bad{ color:#9b2c22; font-weight:600; }
   #quiniela-root .lg-warn{ color:#7a5a12; font-weight:600; }
+  #quiniela-root .lg-savebar{ margin:6px 0 10px; display:flex; flex-direction:column; gap:8px; }
+  #quiniela-root .lg-savestate{ text-align:center; margin:0; }
   #quiniela-root .lg-result{ display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:8px; align-items:center; font-weight:700; }
   #quiniela-root .lg-result > span:first-child{ text-align:right; overflow-wrap:anywhere; }
   #quiniela-root .lg-result > span:last-child{ overflow-wrap:anywhere; }
@@ -1403,6 +1421,11 @@
   #quiniela-root .qz-ht-sub{ display:block; font-size:11px; font-weight:500; color:var(--ink-soft); white-space:nowrap; }
   #quiniela-root .qz-next{ border-color:var(--gold); background:#FFF9EC; }
   #quiniela-root .qz-next .qz-wz-actions{ margin-top:6px; }
+  #quiniela-root .qz-lg-remind{ margin:0 0 12px; padding:6px 2px; font-size:14px; line-height:1.4; color:var(--ink-soft); border-bottom:1px solid var(--line); }
+  #quiniela-root .qz-lg-remind .qz-lg-remind-actions{ white-space:nowrap; }
+  #quiniela-root .qz-lg-remind .qz-linkbtn{ min-height:44px; padding:6px 4px; }
+  #quiniela-root .lg-explain{ margin:8px 0 12px; }
+  #quiniela-root .lg-explain p{ margin:0; }
   #quiniela-root .qz-rules-grid{ display:grid; grid-template-columns:minmax(0, 1fr); gap:0 20px; }
   @media (min-width:901px){
     #quiniela-root .qz-main.qz-main--wide{ max-width:1200px; padding-left:24px; padding-right:24px; }
@@ -2001,6 +2024,8 @@
     liguilla_league_change_blocked: "Esta quiniela tiene una liguilla en curso: no se puede cambiar la competencia.",
     liguilla_rules_required: "Antes de publicar una jornada de liguilla, guarda las reglas de liguilla en Admin → Reglas.",
     liguilla_rules_locked: "Las reglas de liguilla ya quedaron fijas para este torneo: se fijaron al publicar la primera jornada de liguilla.",
+    liguilla_admin_required: "Configurar o corregir la liguilla es de los administradores de esta quiniela, y tu acceso de administrador no es válido aquí.",
+    liguilla_rules_changed: "Otro administrador cambió las reglas de liguilla mientras tanto. Ya ves las vigentes; revisa y vuelve a guardar.",
     liguilla_stage_locked: "Esta jornada ya se publicó: conserva su tipo (regular o liguilla) y sus reglas.",
     liguilla_rival_pending: "Falta confirmar algún rival. Puedes guardarla como borrador y publicarla cuando estén los dos equipos.",
     liguilla_rules_invalid: "Revisa las reglas de liguilla: los puntos son números enteros de 1 a 99.",
@@ -7664,8 +7689,8 @@
             </div>
           </div>
         </div>
-        <div class="qz-tabs">
-          ${tabs.map(t => `<button class="qz-tab ${t.id===activeTab?'active':''}" data-tab="${t.id}">${t.label}${t.id==='jornada' && pending ? '<span class="qz-dot"></span>' : ''}</button>`).join("")}
+        <div class="qz-tabs qz-tabs--main">
+          ${tabs.map(t => `<button class="qz-tab ${t.id===activeTab?'active':''}" data-tab="${t.id}"${t.id===activeTab?' aria-current="page"':''}>${t.label}${t.id==='jornada' && pending ? '<span class="qz-dot"></span>' : ''}</button>`).join("")}
         </div>
       </div>
       <div class="qz-main${activeTab === "admin" || activeTab === "tabla" || activeTab === "historial" ? " qz-main--wide" : ""}" id="qz-main"></div>
@@ -7861,12 +7886,14 @@
     const heroCoversPending = !!(heroRound && pending && pending.round.id === heroRound.id);
     // MS2: the admin's «Siguiente paso», from the real state of the quiniela.
     const nextStep = currentUser.isAdmin ? await nextStepInfo() : null;
+    await prepareLiguillaReminder();
     if(!main.isConnected) return;
     const nextStepHtml = nextStepCardHtml(nextStep);
     const inviteBtnHtml = currentUser.isAdmin && meta.rounds.some(r => r.published !== false) ? `<button class="btn btn-ghost btn-sm" id="qz-open-invite">🔗 Invitar</button>` : null;
     main.innerHTML = `
       ${screenHeaderHtml("jornada", "Jornada", inviteBtnHtml, !!nextStep)}
       ${nextStepHtml}
+      ${liguillaReminderHtml()}
       <div id="qz-pending-banner">${(pending && !heroCoversPending) ? `
         <div class="card" style="border-color:var(--gold);background:#FFF9EC;margin-bottom:14px;">
           <div class="eyebrow" style="color:var(--gold-dim);">⚠️ Te faltan votos</div>
@@ -7887,6 +7914,7 @@
     `;
     wireScreenHeader(main, "jornada");
     wireNextStep(main);
+    wireLiguillaReminder(main);
     const openInvite = document.getElementById("qz-open-invite");
     if(openInvite) openInvite.addEventListener("click", () => openInviteSheet({ first: false }));
     const createFirstRoundBtn = document.getElementById("qz-create-first-jornada");
@@ -8019,7 +8047,7 @@
       };
     }
     const closedPending = published.filter(r => isRoundLocked(r) && !r.resultsPublished);
-    if(closedPending.length){
+    if(closedPending.length && await captureOrientationDue()){
       const r = closedPending[0];
       const bets = meta.customBets || [];
       let text = "Captura los resultados. Al publicarlos se califican los pronósticos y se actualiza la tabla.";
@@ -8054,6 +8082,20 @@
       };
     }
     return null;
+  }
+  // El aviso grande «Captura los resultados» orienta durante las primeras
+  // jornadas de CADA torneo: se deja de mostrar cuando este torneo ya tiene
+  // CAPTURE_ORIENTATION_ROUNDS jornadas distintas con resultados publicados.
+  // El conteo lo lleva el servidor por torneo (tournamentScope.js), así que
+  // recargar, cambiar de dispositivo o borrar una jornada no lo reinicia, y un
+  // torneo nuevo empieza en cero. Sin el dato (el plan no se pudo leer), se
+  // sigue mostrando: ante la duda, se orienta.
+  const CAPTURE_ORIENTATION_ROUNDS = 4;
+  async function captureOrientationDue(){
+    let plan = null;
+    try{ plan = await loadPlan({ force: true }); }catch(e){ console.error("capture orientation plan read failed", e); }
+    const n = plan && plan.tournament ? plan.tournament.resultsRounds : null;
+    return !(typeof n === "number" && Number.isFinite(n)) || n < CAPTURE_ORIENTATION_ROUNDS;
   }
   function nextStepCardHtml(info){
     if(!info) return "";
@@ -8265,6 +8307,11 @@
           <button class="btn btn-gold btn-sm" data-picks-reload>Cargar mis pronósticos</button>
         </div>` : ``}
       <div id="qz-matches-${esc(round.id)}"></div>
+      ${lg && lgRules && lgRules.capture === "score" ? `
+        <div class="lg-savebar">
+          <p class="lg-savestate" id="qz-lg-savestate-${esc(round.id)}" role="status" aria-live="polite"></p>
+          <button type="button" class="btn btn-primary" id="qz-lg-save-${esc(round.id)}" style="width:100%;padding:14px;font-size:15px;">Guardar pronósticos</button>
+        </div>` : ``}
       <p class="muted" id="qz-savestatus-${esc(round.id)}" style="text-align:center;" role="status" aria-live="polite">${lg ? (lgRules && lgRules.capture === "score" ? "Cada partido se guarda solo cuando tiene los dos goles. «✓ Guardado» aparece cuando de verdad quedó guardado." : "Cada pronóstico se guarda solo al elegirlo. «✓ Guardado» aparece cuando de verdad quedó guardado.") : (myPicksLoadFailed ? "Todavía no puedes elegir: primero carga tus pronósticos guardados." : "Tus pronósticos de partidos se guardan solos apenas los eliges. «Pronóstico guardado» aparece cuando el servidor lo confirma.")}</p>
       ${lg ? `` : `<button class="btn btn-primary" data-save="${esc(round.id)}" style="width:100%;padding:14px;font-size:15px;" ${myPicksLoadFailed ? "disabled" : ""}>Guardar mis picks</button>`}
       ${jornadaBets.length ? `
@@ -9591,7 +9638,9 @@
   async function lgSend({ round, matchId, value, force, owner }){
     if(!lgSameOwner(owner)) return;
     const expected = force !== undefined ? force : lgAccepted(round, matchId);
-    const flight = { gen: owner.gen, key: round.id + "|" + matchId };
+    const flight = { gen: owner.gen, key: round.id + "|" + matchId, value };
+    const cur = lgSt(round.id, matchId);
+    if(!cur || cur.st !== "saving"){ lgSetSt(round.id, matchId, { st: "saving" }); lgPaintMatch(round, matchId); }
     lgInFlightJobs.add(flight);
     let r;
     try{ r = await lgPost(owner, round, matchId, value, expected); } finally { lgInFlightJobs.delete(flight); }
@@ -9605,7 +9654,8 @@
     if(r.status !== 0) lgLocalSeq[round.id + "|" + matchId] = ++lgSeq;
     if(r.status === 200 && r.ok){
       lgSetAccepted(round, matchId, r.value);
-      lgSetSt(round.id, matchId, { st: "saved", at: r.acceptedAt });
+      // Otro marcador de este partido espera en la cola: todavía no está guardado.
+      lgSetSt(round.id, matchId, lgQueue.has(round.id + "|" + matchId) ? { st: "saving" } : { st: "saved", at: r.acceptedAt });
       const d = lgDraft(round.id, matchId);
       if(d && lgDraftEquals(d, r.value)) lgSetDraft(round.id, matchId, null);
       if(lgRejected[round.id]) delete lgRejected[round.id][matchId];
@@ -9636,10 +9686,27 @@
     if(typeof v === "object") return lgParseGoal(d.a) === v.a && lgParseGoal(d.b) === v.b;
     return d.pick === v;
   }
+  // Marcador exacto: lo que se manda al guardar o reintentar es lo que se ve
+  // AHORA (el borrador más reciente; sin borrador, lo aceptado), nunca el valor
+  // de una petición anterior que falló. Incompleto: nada.
+  function lgScoreToSend(round, matchId){
+    const d = lgDraft(round.id, matchId);
+    if(!d) return lgAccepted(round, matchId);
+    const a = lgParseGoal(d.a), b = lgParseGoal(d.b);
+    return LG.isGoals(a) && LG.isGoals(b) ? { a, b } : null;
+  }
+  // Reintentar un partido que falló («Reintentar» y «Reintentar todo»).
+  function lgRetryMatch(round, matchId){
+    const st = lgSt(round.id, matchId);
+    if(!st || st.st !== "error") return;
+    if(lgRulesOf(round).capture !== "score"){ if(st.value != null) lgEnqueue(round, matchId, st.value); return; }
+    const value = lgScoreToSend(round, matchId);
+    if(!value){ lgPaintMatch(round, matchId); return; }
+    if(!lgAlreadySending(round.id + "|" + matchId, value)) lgEnqueue(round, matchId, value);
+  }
   function lgRetryAll(round){
-    Object.entries(lgState[round.id] || {}).forEach(([mid, st]) => {
-      if(st && st.st === "error" && st.value != null) lgEnqueue(round, mid, st.value);
-    });
+    Object.keys(lgState[round.id] || {}).forEach(mid => lgRetryMatch(round, mid));
+    lgPaintSaveBar(round);
   }
   function lgPaintBanner(round){
     const el = document.getElementById("qz-lg-banner-" + round.id);
@@ -9649,6 +9716,100 @@
     el.innerHTML = failed ? `<span>${failed} pronóstico${failed===1?"":"s"} sin guardar.</span> <button type="button" class="btn btn-ghost btn-sm" data-lg-retry-all="${esc(round.id)}">Reintentar todo</button>` : "";
     const btn = el.querySelector("[data-lg-retry-all]");
     if(btn) btn.addEventListener("click", () => lgRetryAll(round));
+    lgPaintSaveBar(round);
+  }
+  // «Guardar pronósticos» (liguilla con marcador exacto). El guardado sigue
+  // siendo automático por partido; el botón sólo manda YA lo pendiente sin
+  // volver a escribirlo: lo que espera los 700 ms, lo que falló (con lo que
+  // quedó capturado) y un marcador completo que no salió. Nunca resuelve un
+  // conflicto (eso se elige en el partido) ni manda un marcador incompleto, y
+  // con la jornada cerrada no envía nada. Cada envío lleva lo último que esta
+  // pestaña vio guardado (expected): el servidor rechaza si cambió o si cerró.
+  function lgSaveSummary(round){
+    const rid = round.id;
+    const c = { saving: 0, error: 0, unsent: 0, conflict: 0, incomplete: 0, saved: 0, total: round.matches.length, why: "" };
+    const flying = new Set([...lgInFlightJobs].filter(j => j.gen === lgGen).map(j => j.key));
+    const typed = (v) => String(v == null ? "" : v).trim() !== "";
+    round.matches.forEach(m => {
+      const k = rid + "|" + m.id;
+      const st = lgSt(rid, m.id);
+      const d = lgDraft(rid, m.id);
+      const accepted = lgAccepted(round, m.id);
+      if(accepted) c.saved++;
+      if(lgQueue.has(k) || flying.has(k) || lgTimers[k] || (st && st.st === "saving")){ c.saving++; return; }
+      if(st && st.st === "error"){
+        // Lo escrito después del fallo está incompleto: lo que falta es un número.
+        if(d && !lgScoreToSend(round, m.id)){ c.incomplete++; return; }
+        c.error++; if(!c.why) c.why = st.error || ""; return;
+      }
+      if(st && st.st === "conflict"){ c.conflict++; return; }
+      if(!d) return;
+      const a = lgParseGoal(d.a), b = lgParseGoal(d.b);
+      if(LG.isGoals(a) && LG.isGoals(b)){ if(!(accepted && accepted.a === a && accepted.b === b)) c.unsent++; return; }
+      if(typed(d.a) || typed(d.b) || accepted) c.incomplete++;
+    });
+    return c;
+  }
+  function lgPaintSaveBar(round){
+    const el = document.getElementById("qz-lg-savestate-" + round.id);
+    const btn = document.getElementById("qz-lg-save-" + round.id);
+    if(!el || !btn) return;
+    const c = lgSaveSummary(round);
+    const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+    let html, cls;
+    if(c.saving){
+      html = "Guardando…"; cls = "muted";
+    } else {
+      const lines = [];
+      if(c.error) lines.push(`No se pudo guardar ${n(c.error, "pronóstico", "pronósticos")}${c.why ? ` (${esc(c.why.replace(/^No se guardó:\s*/, "").replace(/\.$/, ""))})` : ""}. Lo que escribiste sigue aquí: toca «Guardar pronósticos» para reintentar.`);
+      if(c.unsent) lines.push(`${n(c.unsent, "cambio", "cambios")} sin guardar: toca «Guardar pronósticos».`);
+      if(c.conflict) lines.push(`${n(c.conflict, "partido cambió", "partidos cambiaron")} desde otra sesión: elige en ${c.conflict === 1 ? "ese partido" : "cada uno"} cuál conservar. El botón no lo reemplaza.`);
+      if(c.incomplete) lines.push(`Falta un número en ${n(c.incomplete, "partido", "partidos")}: no se envía hasta que tenga los dos goles.`);
+      if(lines.length){ html = lines.join(" "); cls = c.error || c.unsent ? "lg-bad" : "lg-warn"; }
+      else if(myPicksLoadFailed){ html = "No pudimos cargar tus pronósticos guardados. Lo que guardes aquí no reemplaza lo que ya tengas: si algo cambió, te lo mostramos para elegir."; cls = "lg-warn"; }
+      else if(c.saved){ html = `✓ Todo guardado · ${c.saved} de ${n(c.total, "partido", "partidos")} con pronóstico.`; cls = "lg-ok"; }
+      else { html = "Todavía no tienes pronósticos guardados en esta jornada."; cls = "muted"; }
+    }
+    el.className = "lg-savestate " + cls;
+    el.innerHTML = html;
+    btn.setAttribute("aria-busy", c.saving ? "true" : "false");
+  }
+  // Ese mismo marcador ya va en camino o espera en la cola: enviarlo otra vez
+  // no cambia nada (por ejemplo, salir del campo justo después de que el
+  // guardado automático lo mandó). «Usar el mío» en cola (con `force`) tampoco
+  // se reemplaza.
+  // Hay un envío de este partido en la cola o en camino (con cualquier valor).
+  function lgBusy(k){
+    return lgQueue.has(k) || [...lgInFlightJobs].some(j => j.gen === lgGen && j.key === k);
+  }
+  function lgAlreadySending(k, value){
+    const same = (x) => !!x && typeof x === "object" && x.a === value.a && x.b === value.b;
+    const queued = lgQueue.get(k);
+    if(queued) return queued.force !== undefined || same(queued.value);
+    return [...lgInFlightJobs].some(j => j.gen === lgGen && j.key === k && same(j.value));
+  }
+  function lgSaveAll(round){
+    if(isRoundLocked(round)){ toast("Se cerró la quiniela justo ahora ⏱️"); renderJornada(document.getElementById("qz-main")); return; }
+    if(!lgOwnerNow()) return;
+    const rid = round.id;
+    const same = (x, y) => !!x && !!y && x.a === y.a && x.b === y.b;
+    // Lo que espera los 700 ms sale ya: se cancela la espera y abajo se envía
+    // lo último escrito de cada partido (una sola vez).
+    Object.keys(lgTimers).filter(k => k.startsWith(rid + "|")).forEach(k => { clearTimeout(lgTimers[k].t); delete lgTimers[k]; });
+    round.matches.forEach(m => {
+      const k = rid + "|" + m.id;
+      const st = lgSt(rid, m.id);
+      if(st && st.st === "conflict") return;
+      const value = lgScoreToSend(round, m.id);
+      if(!value) return;
+      // Lo visible ya es lo aceptado y nada puede cambiarlo: no hay que mandar
+      // nada. Tras un fallo, o con otro marcador en camino, sí: se confirma.
+      const failed = !!st && st.st === "error";
+      if(!failed && !lgBusy(k) && same(lgAccepted(round, m.id), value)) return;
+      if(lgAlreadySending(k, value)) return;
+      lgEnqueue(round, m.id, value);
+    });
+    lgPaintSaveBar(round);
   }
   // El estado visible de UN partido, siempre desde lgState + lo aceptado.
   function lgStateHtml(round, m){
@@ -9663,7 +9824,10 @@
         <button type="button" class="btn btn-ghost btn-sm" data-lg-keep-theirs="${esc(m.id)}">Quedarme con ${esc(lgPickText(round, m, st.current) || "ése")}</button>`;
     }
     if(st && st.st === "saving") return `<span class="muted">Guardando…</span>`;
-    if(st && st.st === "error") return `<span class="lg-bad">${esc(st.error)}</span> <button type="button" class="btn btn-ghost btn-sm" data-lg-retry="${esc(m.id)}">Reintentar</button>`;
+    // Falló un envío anterior pero lo escrito ahora está incompleto: se dice lo
+    // que falta (reintentar no tiene nada que mandar).
+    const scoreIncomplete = rules.capture === "score" && !!d && !lgScoreToSend(round, m.id);
+    if(st && st.st === "error" && !scoreIncomplete) return `<span class="lg-bad">${esc(st.error)}</span> <button type="button" class="btn btn-ghost btn-sm" data-lg-retry="${esc(m.id)}">Reintentar</button>`;
     if(rules.capture === "score" && d){
       const a = lgParseGoal(d.a), b = lgParseGoal(d.b);
       if(Number.isNaN(a) || Number.isNaN(b)) return `<span class="lg-bad">Escribe un número entero de 0 a 30.</span>`;
@@ -9673,6 +9837,12 @@
           ? `<span class="lg-warn">Cambio incompleto. Sigue guardado: <strong>${esc(acceptedTxt)}</strong>.</span>`
           : `<span class="lg-warn">Falta un número. Los demás partidos se guardan igual.</span>`;
       }
+      // Un marcador completo que el servidor todavía no aceptó nunca se
+      // muestra como el guardado (aunque el anterior lo esté).
+      if(!lgDraftEquals(d, accepted)){
+        const k = round.id + "|" + m.id;
+        return lgTimers[k] || lgBusy(k) ? `<span class="muted">Guardando…</span>` : `<span class="lg-warn">Sin guardar: toca «Guardar pronósticos».</span>`;
+      }
     }
     if(accepted){
       const outcome = rules.capture === "score" ? lgOutcomeText(m, LG.outcomeOfScore(accepted)) : "";
@@ -9681,6 +9851,7 @@
     return `<span class="muted">Sin pronóstico</span>`;
   }
   function lgPaintMatch(round, matchId){
+    lgPaintSaveBar(round);
     const el = document.getElementById("qz-lg-st-" + round.id + "-" + matchId);
     const m = round.matches.find(x => x.id === matchId);
     if(!el || !m) return;
@@ -9699,7 +9870,7 @@
   }
   function lgWireStateButtons(el, round, m){
     const retry = el.querySelector("[data-lg-retry]");
-    if(retry) retry.addEventListener("click", () => { const st = lgSt(round.id, m.id); if(st && st.value != null) lgEnqueue(round, m.id, st.value); });
+    if(retry) retry.addEventListener("click", () => lgRetryMatch(round, m.id));
     const mine = el.querySelector("[data-lg-use-mine]");
     if(mine) mine.addEventListener("click", () => {
       const st = lgSt(round.id, m.id);
@@ -9724,18 +9895,33 @@
     d[side] = input.value;
     const a = lgParseGoal(d.a), b = lgParseGoal(d.b);
     input.setAttribute("aria-invalid", Number.isNaN(side === "a" ? a : b) ? "true" : "false");
-    if(accepted && a === accepted.a && b === accepted.b){ lgSetDraft(round.id, m.id, null); }
+    const key = round.id + "|" + m.id;
+    // Lo que esperaba los 700 ms ya no vale: se cancela antes de pintar, así la
+    // barra no se queda en «Guardando…» si este cambio no manda nada.
+    if(lgTimers[key]){ clearTimeout(lgTimers[key].t); delete lgTimers[key]; }
+    // Lo que espera en la cola (todavía sin salir) y ya no es lo que se ve
+    // (otro marcador, o uno incompleto) no se envía: se quita. Lo que ya salió
+    // no se cancela; su respuesta se aplica como siempre.
+    const queued = lgQueue.get(key);
+    if(queued && !(LG.isGoals(a) && LG.isGoals(b) && queued.value && queued.value.a === a && queued.value.b === b)){
+      lgQueue.delete(key);
+      if(!lgBusy(key)) lgSetSt(round.id, m.id, null);
+    }
+    // Volver a lo aceptado sólo descarta el borrador si nada en la cola o en
+    // camino puede dejar otro marcador en el servidor; si no, lo visible queda
+    // pendiente y se manda para restaurarlo.
+    const backToAccepted = !!accepted && a === accepted.a && b === accepted.b && !lgBusy(key);
+    if(backToAccepted) lgSetDraft(round.id, m.id, null);
     else lgSetDraft(round.id, m.id, d);
     const prev = lgSt(round.id, m.id);
     if(prev && (prev.st === "error" || prev.st === "saved")) lgSetSt(round.id, m.id, null);
     lgPaintMatch(round, m.id);
-    const key = round.id + "|" + m.id;
-    if(lgTimers[key]){ clearTimeout(lgTimers[key].t); delete lgTimers[key]; }
     if(a === null || b === null || Number.isNaN(a) || Number.isNaN(b)) return;
-    if(accepted && a === accepted.a && b === accepted.b) return;
+    if(backToAccepted) return;
     const owner = lgOwnerNow();
-    const go = () => { if(!lgSameOwner(owner)) return; const dd = lgDraft(round.id, m.id); if(!dd) return; const aa = lgParseGoal(dd.a), bb = lgParseGoal(dd.b); if(LG.isGoals(aa) && LG.isGoals(bb)) lgEnqueue(round, m.id, { a: aa, b: bb }); };
-    if(immediate) go(); else lgTimers[key] = { t: setTimeout(() => { delete lgTimers[key]; go(); }, 700), go };
+    const go = () => { if(!lgSameOwner(owner)) return; const dd = lgDraft(round.id, m.id); if(!dd) return; const aa = lgParseGoal(dd.a), bb = lgParseGoal(dd.b); if(LG.isGoals(aa) && LG.isGoals(bb) && !lgAlreadySending(round.id + "|" + m.id, { a: aa, b: bb })) lgEnqueue(round, m.id, { a: aa, b: bb }); };
+    if(immediate) go(); else lgTimers[key] = { t: setTimeout(() => { delete lgTimers[key]; go(); lgPaintSaveBar(round); }, 700), go };
+    lgPaintSaveBar(round);
   }
 
   // ---- participante: votar --------------------------------------------------
@@ -9795,6 +9981,8 @@
       });
     }
     lgPaintBanner(round);
+    const saveAll = document.getElementById("qz-lg-save-" + round.id);
+    if(saveAll) saveAll.addEventListener("click", () => lgSaveAll(round));
   }
 
   // ---- participante: cerrada --------------------------------------------------
@@ -10012,29 +10200,35 @@
     const lock = meta.liguillaLock || null;
     const saved = lgConfigRules();
     const regular = meta.settings.pointsPerCorrectPick != null ? meta.settings.pointsPerCorrectPick : 1;
-    const status = lock ? `Puntuación fijada · Modificable por el propietario` : (saved ? `Configurada` : `Sin configurar`);
+    const status = lock ? `Puntuación fijada · La puede corregir un administrador` : (saved ? `Configurada` : `Sin configurar`);
     const head = `<div class="qz-sec-head"><div class="eyebrow" id="qz-r-lg-t">Liguilla</div><span class="lg-status">${esc(status)}</span></div>
       <p class="muted qz-tight">Se configura aparte. La fase regular sigue con <strong>${esc(regular)} ${esc(pointsWord(regular))} por acierto</strong>.</p>`;
     if(lock){
       return `<section class="card qz-r-wide" aria-labelledby="qz-r-lg-t">${head}
         <p class="qz-wz-value">${esc(lgRulesSummary(lock.rules))}</p>
-        <p class="muted qz-tight">Fijada desde que publicaste <strong>${esc(lgLockedRoundLabel(lock))}</strong> (${esc(fmtWhenTz(lock.lockedAt))}). Vale para cuartos, semifinal y final de este torneo, aunque borres esa jornada. Si hubo un error, el propietario puede corregirla con la contraseña de administrador.</p>
+        ${lgLastChangeHtml()}
+        <p class="muted qz-tight">Fijada desde que publicaste <strong>${esc(lgLockedRoundLabel(lock))}</strong> (${esc(fmtWhenTz(lock.lockedAt))}). Vale para cuartos, semifinal y final de este torneo, aunque borres esa jornada. Si hubo un error, cualquier administrador puede corregir los puntos con su propio acceso.</p>
         ${st.fix ? lgFixFormHtml(st, lock) : `${lgExampleHtml(lock.rules)}
         <div class="qz-wz-actions"><button class="btn btn-ghost" id="qz-r-lg-fix">Modificar puntuación</button></div>`}
       </section>`;
     }
+    // Sólo un administrador la edita (el servidor también lo exige). Quien no
+    // lo es sólo ve lo guardado.
     if(!unlocked){
       return `<section class="card qz-r-wide" aria-labelledby="qz-r-lg-t">${head}
-        <p class="qz-wz-value">${saved ? esc(lgRulesSummary(saved)) : "Todavía no eliges cómo se juega la liguilla."}</p>
-        ${noPasswordYet ? `<p class="muted qz-tight">🔒 Se protegen con tu contraseña de administrador.</p>` : `
-        <div class="qz-unlock">
-          <label for="qz-r-lg-pw">Contraseña de administrador</label>
-          <div class="qz-unlock-row">${passwordFieldHtml("qz-r-lg-pw", `placeholder="Contraseña" autocomplete="current-password"`)}<button class="btn btn-primary" id="qz-r-lg-unlock">Desbloquear</button></div>
-        </div>`}
+        <p class="qz-wz-value">${saved ? esc(lgRulesSummary(saved)) : "Todavía no se elige cómo se juega la liguilla."}</p>
+        <p class="muted qz-tight">Las reglas de liguilla las configura un administrador de la quiniela.</p>
       </section>`;
     }
     const preview = lgRulesFromForm(st);
+    // Lo que se ve en el formulario no es una regla hasta guardarlo: se dice
+    // antes de los campos, con la regla de la fase regular aparte (arriba).
+    const explain = saved
+      ? `<p>Los cambios que hagas aquí no cuentan hasta que los guardes. Reglas guardadas: <strong>${esc(lgRulesSummary(saved))}</strong>.</p>`
+      : `<p><strong>Los valores sugeridos todavía no son reglas activas.</strong> Hay que guardar las reglas antes de publicar la primera jornada de liguilla.</p>`;
     return `<section class="card qz-r-wide" aria-labelledby="qz-r-lg-t">${head}
+      <div class="qz-wz-callout lg-explain" id="qz-r-lg-explain">${explain}</div>
+      ${lgLastChangeHtml()}
       <div class="field qz-field-narrow">
         <label for="qz-r-lg-res-pts">Puntos por atinarle al ganador o al empate</label>
         <input type="text" inputmode="numeric" class="lg-pts" id="qz-r-lg-res-pts" value="${esc(st.resultPts)}" autocomplete="off">
@@ -10051,30 +10245,36 @@
         ${lgRulesStripHtml(preview.rules || null)}
       </div>
       <p class="qz-field-error" id="qz-r-lg-err" role="alert" hidden></p>
-      <button class="btn btn-primary" id="qz-r-lg-save">Guardar reglas de liguilla</button>
+      <div class="qz-wz-actions">
+        <button class="btn btn-primary" id="qz-r-lg-save">Guardar reglas de liguilla</button>
+        <button class="btn btn-ghost" id="qz-r-lg-cancel">Cancelar</button>
+      </div>
       <p class="muted qz-tight">Puedes cambiarlas hasta publicar la primera jornada de liguilla; después quedan fijas para todo el torneo.</p>
       ${renderAdminReglas._lgReturn ? `<div class="qz-wz-callout" role="status"><p>Cuando las guardes, vuelve a Jornadas para publicar <strong>${esc(renderAdminReglas._lgReturn.title)}</strong>.</p><button class="btn btn-ghost btn-sm" id="qz-r-lg-back">Volver a Jornadas</button></div>` : ``}
     </section>`;
   }
-  // HOTFIX · Corregir la puntuación de liguilla ya fijada. Sólo con la
-  // contraseña de administrador; sólo cambios que no cambian la forma de
-  // pronosticar (con bono se escribe el marcador; sin bono, ganador o empate).
+  // Corregir la puntuación de liguilla ya fijada: cualquier administrador, con
+  // su propio acceso (el servidor lo comprueba); sólo cambios que no cambian la
+  // forma de pronosticar (con bono se escribe el marcador; sin bono, ganador o
+  // empate).
+  // La última modificación registrada de las reglas de este torneo (sólo la
+  // recibe un administrador: el servidor no se la manda a nadie más).
+  function lgLastChangeHtml(){
+    const hist = Array.isArray(meta.liguillaRulesHistory) ? meta.liguillaRulesHistory : [];
+    const last = hist.length ? hist[hist.length - 1] : null;
+    if(!last || !last.at) return ``;
+    const who = last.by && last.by.participantId != null ? (meta.participants || []).find(p => p.id === last.by.participantId) : null;
+    const via = last.by && last.by.via;
+    const name = who ? who.name : (via === "admin_password" ? "con la contraseña de administrador" : via === "platform" ? "la plataforma" : "un administrador");
+    const what = last.kind === "configure" ? "Última configuración" : "Última corrección";
+    return `<p class="muted qz-tight" id="qz-r-lg-last">${esc(what)}: ${esc(name)} · ${esc(fmtWhenTz(last.at))}${last.from ? ` · antes ${esc(lgRulesSummary(last.from))}` : ``}</p>`;
+  }
   function lgFixRulesFrom(st, lock){
     const score = lock.rules.capture === "score";
     return lgRulesFromForm({ resultPts: st.fix.resultPts, bonusOn: score, bonusPts: st.fix.bonusPts });
   }
   function lgFixFormHtml(st, lock){
-    const hasPw = !!ownerPasswordCache;
     const score = lock.rules.capture === "score";
-    if(!hasPw){
-      return `<div class="qz-unlock" id="qz-r-lg-fix-auth">
-          <label for="qz-r-lg-fix-pw">Contraseña de administrador</label>
-          <p class="muted qz-tight">Corregir la puntuación sólo lo puede hacer el propietario: con tu PIN no basta.</p>
-          <div class="qz-unlock-row">${passwordFieldHtml("qz-r-lg-fix-pw", `placeholder="Contraseña" autocomplete="current-password"`)}<button class="btn btn-primary" id="qz-r-lg-fix-go">Continuar</button></div>
-        </div>
-        <p class="qz-field-error" id="qz-r-lg-fix-err" role="alert" hidden></p>
-        <div class="qz-wz-actions"><button class="btn btn-ghost" id="qz-r-lg-fix-cancel">Cancelar</button></div>`;
-    }
     const preview = lgFixRulesFrom(st, lock);
     return `
       <p class="qz-field-error" id="qz-r-lg-fix-err" role="alert" hidden></p>
@@ -10119,13 +10319,61 @@
     if(r.top >= hb + 8 && r.bottom <= window.innerHeight - 8) return;
     window.scrollTo({ top: Math.max(0, r.top + window.scrollY - hb - 12), behavior: "auto" });
   }
+  // Guarda (antes de publicar) o corrige (fijada) las reglas de liguilla por su
+  // ruta, con el acceso de administrador de quien está en la pantalla y las
+  // reglas que veía (`expected`): si otro las cambió en medio, el servidor
+  // responde 409 con las vigentes y no cambia nada.
+  async function apiSaveLiguillaRules(expected, next){
+    const plain = (r) => r ? { resultPoints: r.resultPoints, exactBonus: r.exactBonus } : null;
+    try{
+      const res = await fetch(`/api/quinielas/${encodeURIComponent(SLUG)}/liguilla/rules`, {
+        method: "POST", credentials: "same-origin",
+        headers: setAuthHeaders({ "Content-Type": "application/json" }, adminOrOwnerCred()),
+        body: JSON.stringify({ expected: plain(expected), rules: plain(next) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok && !!data.ok, status: res.status, ...data };
+    }catch(e){
+      console.error("liguilla rules save failed", e);
+      return { ok: false, error: "network" };
+    }
+  }
+  async function refreshMetaForLiguilla(){
+    try{ const fresh = await getMeta({ owner: adminOrOwnerCred() }); if(fresh) adoptFreshMeta(meta, fresh); }
+    catch(e){ console.error("liguilla rules refresh failed", e); }
+    allPicksCache = {};
+  }
+  function lgSaveErrorMessage(r){
+    const err = r && r.error;
+    if(err === "network") return "No pudimos comunicarnos con el servidor. No se guardó nada; revisa tu conexión e intenta de nuevo.";
+    if(err === "liguilla_admin_required") return "Tu acceso de administrador ya no es válido en esta quiniela (quizá te quitaron el rol o cerraste sesión). No se cambió nada.";
+    if(err === "liguilla_capture_change_blocked") return "Ese cambio pediría otra forma de pronosticar en la liguilla ya publicada. No se cambió nada.";
+    if(err === "liguilla_rules_unchanged") return "Son las mismas reglas que ya tienes: no hay nada que guardar.";
+    if(err === "too_many_attempts") return pinFailureMessage({ error: err, retryAfterSeconds: r.retryAfterSeconds }, "Demasiados intentos. Espera un momento.");
+    if(err && ERROR_MESSAGES[err]) return ERROR_MESSAGES[err] + " No se cambió nada.";
+    return "No se pudo guardar. No se cambió nada; intenta de nuevo.";
+  }
+  // La tarjeta de liguilla vuelve a lo guardado vigente (lo que confirmó el
+  // servidor), en el MISMO estado que usa la pantalla (sin rehacer las demás).
+  function lgResetCardState(st){
+    st.fix = null;
+    Object.assign(st, lgFormFromSettings());
+    if(renderAdminReglas._state) renderAdminReglas._state.lg = st;
+  }
+  // ¿El admin está escribiendo en otra tarjeta? Entonces no se le quita el foco.
+  function lgFocusOutsideCard(){
+    const a = document.activeElement;
+    const t = document.getElementById("qz-r-lg-t");
+    const sec = t && t.closest("section");
+    return !!(a && a !== document.body && sec && !sec.contains(a));
+  }
   function wireReglasLiguilla(body, st, repaint, saveProtected){
     // Corregir la puntuación fijada: sólo se vuelve a pintar ESTA tarjeta, para
     // no perder lo escrito sin guardar en las demás tarjetas de Tus reglas.
     const repaintCard = (focusId) => {
       const sec = (document.getElementById("qz-r-lg-t") || {}).closest ? document.getElementById("qz-r-lg-t").closest("section") : null;
       if(!sec){ repaint(); return; }
-      sec.outerHTML = reglasLiguillaCardHtml(st, ownerUnlocked || !!ownerPasswordCache, needsAdminPasswordToPublish());
+      sec.outerHTML = reglasLiguillaCardHtml(st, !!(currentUser && currentUser.isAdmin), false);
       wireReglasLiguilla(body, st, repaint, saveProtected);
       const f = focusId && document.getElementById(focusId);
       if(f){ f.focus({ preventScroll: true }); lgFixReveal(f); }
@@ -10143,25 +10391,10 @@
     if(fixBtn) fixBtn.addEventListener("click", () => {
       const lock = lockNow(); if(!lock) return;
       st.fix = { resultPts: String(lock.rules.resultPoints), bonusPts: String(lock.rules.exactBonus || 1) };
-      repaintCard(ownerPasswordCache ? "qz-r-lg-fix-res" : "qz-r-lg-fix-pw");
+      repaintCard("qz-r-lg-fix-res");
     });
     const fixCancel = document.getElementById("qz-r-lg-fix-cancel");
     if(fixCancel) fixCancel.addEventListener("click", () => { st.fix = null; repaintCard("qz-r-lg-fix"); });
-    const fixGo = document.getElementById("qz-r-lg-fix-go");
-    if(fixGo){
-      fixGo.addEventListener("click", async () => {
-        if(fixGo.disabled) return;
-        const val = document.getElementById("qz-r-lg-fix-pw").value;
-        fixGo.disabled = true;
-        const result = await verifyOwnerPasswordResult(val);
-        fixGo.disabled = false;
-        if(result.ok){ ownerUnlocked = true; ownerPasswordCache = val; repaintCard("qz-r-lg-fix-res"); }
-        else fixError(pinFailureMessage(result, "La contraseña de administrador no es correcta."), document.getElementById("qz-r-lg-fix-pw"));
-      });
-      enterSubmits("qz-r-lg-fix-pw", "qz-r-lg-fix-go");
-      document.getElementById("qz-r-lg-fix-pw").addEventListener("input", () => setupFieldError("qz-r-lg-fix-err", ""));
-      wirePasswordToggles(fixGo.closest(".qz-unlock"));
-    }
     const fixLive = (id, key) => {
       const inp = document.getElementById(id);
       if(!inp) return;
@@ -10180,70 +10413,39 @@
       const out = lgFixRulesFrom(st, lock);
       if(out.error){ fixError(out.error, document.getElementById("qz-r-lg-fix-res")); return; }
       if(LG.sameRules(out.rules, lock.rules)){ fixError("Son las mismas reglas que ya tienes: no hay nada que corregir.", document.getElementById("qz-r-lg-fix-res")); return; }
-      const ok = await qzConfirm("Estás modificando las reglas de puntuación de la liguilla. Los puntos de las jornadas de liguilla que ya tengan resultados publicados podrían cambiar y la tabla se recalculará. Los pronósticos y resultados originales se conservarán.",
+      const ok = await qzConfirm(`Antes: ${lgRulesSummary(lock.rules)}.\nAhora: ${lgRulesSummary(out.rules)}.\n\nSe recalcularán los puntos y las posiciones de la tabla con las jornadas de liguilla que ya tengan resultados. Los pronósticos, los resultados y las capturas ya cerradas no cambian. Queda registrado quién hizo el cambio y cuándo.`,
         { title: "¿Corregir la puntuación de la liguilla?", confirmLabel: "Guardar corrección", cancelLabel: "Cancelar", destructive: false });
       if(!ok) return;
       const done = setupBusy(fixSave, "Guardando…");
-      let res = null, data = null;
-      try{
-        res = await fetch(`/api/quinielas/${encodeURIComponent(SLUG)}/liguilla/rules`, {
-          method: "POST", credentials: "same-origin",
-          headers: setAuthHeaders({ "Content-Type": "application/json" }, ownerPasswordCache),
-          body: JSON.stringify({ expected: { resultPoints: lock.rules.resultPoints, exactBonus: lock.rules.exactBonus }, rules: { resultPoints: out.rules.resultPoints, exactBonus: out.rules.exactBonus } }),
-        });
-        data = await res.json().catch(() => ({}));
-      }catch(e){ console.error("liguilla rules correction failed", e); }
+      const r = await apiSaveLiguillaRules(lock.rules, out.rules);
       done();
-      const refresh = async () => {
-        try{ const fresh = await getMeta({ owner: adminOrOwnerCred() }); if(fresh) adoptFreshMeta(meta, fresh); }catch(e){ console.error("liguilla rules refresh failed", e); }
-        allPicksCache = {};
-      };
-      if(res && res.ok && data && data.ok){
-        await refresh();
+      if(r.ok){
+        await refreshMetaForLiguilla();
         st.fix = null;
         repaintCard("qz-r-lg-fix");
         toast("✅ Listo, la puntuación de la liguilla quedó corregida. La tabla ya usa las reglas nuevas.", 6000);
         return;
       }
-      const err = data && data.error;
-      if(err === "wrong_admin_password"){
-        ownerPasswordCache = null; ownerUnlocked = false;
-        repaintCard("qz-r-lg-fix-pw");
-        fixError("La contraseña de administrador no es correcta. No se cambió nada.", document.getElementById("qz-r-lg-fix-pw"));
-        return;
-      }
-      if(err === "liguilla_rules_changed"){
-        await refresh();
+      if(r.error === "liguilla_rules_changed"){
+        await refreshMetaForLiguilla();
         const now = lockNow();
         if(now) st.fix = { resultPts: String(now.rules.resultPoints), bonusPts: String(now.rules.exactBonus || 1) };
         repaintCard("qz-r-lg-fix-res");
-        fixError("Alguien cambió la puntuación mientras tanto. Ya ves la vigente; revisa y vuelve a guardar. No se cambió nada.", document.getElementById("qz-r-lg-fix-res"));
+        fixError("Otro administrador cambió la puntuación mientras tanto. Ya ves la vigente; revisa y vuelve a guardar. No se cambió nada.", document.getElementById("qz-r-lg-fix-res"));
         return;
       }
-      const msg = err === "liguilla_capture_change_blocked" ? "Ese cambio pediría otra forma de pronosticar en la liguilla ya publicada. No se cambió nada."
-        : err === "liguilla_rules_unchanged" ? "Son las mismas reglas que ya tienes: no hay nada que corregir."
-        : err === "too_many_attempts" ? pinFailureMessage({ error: err, retryAfterSeconds: data.retryAfterSeconds }, "Demasiados intentos. Espera un momento.")
-        : err === "liguilla_not_locked" ? "La puntuación ya no está fijada: corrígela desde el formulario normal. No se cambió nada."
-        : err && ERROR_MESSAGES[err] ? ERROR_MESSAGES[err] + " No se cambió nada."
-        : "No se pudo guardar la corrección. No se cambió nada; intenta de nuevo.";
-      fixError(msg, document.getElementById("qz-r-lg-fix-save"));
+      if(r.error === "liguilla_admin_required"){
+        await refreshMetaForLiguilla();
+        if(!currentUser || !currentUser.isAdmin){ st.fix = null; await repaint(); toast(lgSaveErrorMessage(r), 7000); return; }
+      }
+      fixError(lgSaveErrorMessage(r), document.getElementById("qz-r-lg-fix-save"));
     });
-    const lgUnlock = document.getElementById("qz-r-lg-unlock");
-    if(lgUnlock){
-      lgUnlock.addEventListener("click", async () => {
-        if(lgUnlock.disabled) return;
-        const val = document.getElementById("qz-r-lg-pw").value;
-        const result = await verifyOwnerPasswordResult(val);
-        if(result.ok){ ownerUnlocked = true; ownerPasswordCache = val; await repaint(); lgScrollToCard(); }
-        else toast(pinFailureMessage(result, "❌ Contraseña incorrecta"));
-      });
-      enterSubmits("qz-r-lg-pw", "qz-r-lg-unlock");
-      wirePasswordToggles(lgUnlock.closest(".qz-unlock"));
-    }
     const back = document.getElementById("qz-r-lg-back");
     if(back) back.addEventListener("click", () => { adminSubTab = "rondas"; renderAdmin(document.getElementById("qz-main")); });
     const bonOn = document.getElementById("qz-r-lg-bon-on");
-    if(bonOn) bonOn.addEventListener("change", () => { st.bonusOn = bonOn.checked; repaint(); const e = document.getElementById("qz-r-lg-bon-on"); if(e) e.focus(); });
+    // Activar o desactivar el bono sólo repinta ESTA tarjeta: lo escrito sin
+    // guardar en las demás tarjetas de Tus reglas se queda, y no se guarda nada.
+    if(bonOn) bonOn.addEventListener("change", () => { st.bonusOn = bonOn.checked; repaintCard("qz-r-lg-bon-on"); });
     const live = (id, key) => {
       const inp = document.getElementById(id);
       if(!inp) return;
@@ -10256,26 +10458,168 @@
     };
     live("qz-r-lg-res-pts", "resultPts");
     live("qz-r-lg-bon-pts", "bonusPts");
+    // «Cancelar»: descarta lo que se cambió en esta tarjeta y vuelve a lo
+    // guardado vigente (se pregunta al servidor, por si otra pestaña lo
+    // cambió). No guarda, no publica, no borra reglas ni toca el candado.
+    const cancel = document.getElementById("qz-r-lg-cancel");
+    if(cancel) cancel.addEventListener("click", async () => {
+      if(cancel.disabled) return;
+      cancel.disabled = true;
+      try{
+        const fresh = await getMeta({ owner: adminOrOwnerCred() });
+        if(fresh) adoptFreshMeta(meta, fresh);
+      }catch(e){ console.error("liguilla cancel refresh failed", e); }
+      // Sólo se vuelve a pintar ESTA tarjeta: lo que el admin tenga escrito
+      // sin guardar en las demás tarjetas de Tus reglas se queda como está.
+      Object.assign(st, lgFormFromSettings());
+      const sec = cancel.closest("section");
+      if(sec && sec.isConnected){
+        sec.outerHTML = reglasLiguillaCardHtml(st, !!(currentUser && currentUser.isAdmin), false);
+        wireReglasLiguilla(body, st, repaint, saveProtected);
+      }else{
+        renderAdminReglas._state.lg = null;
+        await repaint();
+      }
+      const saved = lgConfigRules();
+      toast(meta.liguillaLock ? "Se descartaron los cambios. Las reglas de liguilla ya están fijas."
+        : saved ? "Se descartaron los cambios. Siguen las reglas guardadas."
+        : "Se descartaron los cambios. La liguilla sigue sin configurar.", 5000);
+      const again = document.getElementById("qz-r-lg-cancel") || document.getElementById("qz-r-lg-t");
+      if(again){ if(again.id === "qz-r-lg-t") again.setAttribute("tabindex", "-1"); again.focus({ preventScroll: true }); }
+    });
     const save = document.getElementById("qz-r-lg-save");
     if(save) save.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
       const out = lgRulesFromForm(st);
       if(out.error){ setupFieldError("qz-r-lg-err", out.error); return; }
+      const before = lgConfigRules();
       const done = setupBusy(btn, "Guardando…");
-      const ok = await saveProtected("liguilla", { ...out.rules }, "qz-r-lg-err", "✅ Listo, las reglas de liguilla quedaron guardadas.");
+      const r = await apiSaveLiguillaRules(before, out.rules);
       done();
-      if(ok){
+      if(r.ok){
+        // El aviso de éxito, sólo con lo que el servidor guardó de verdad.
+        // Sólo se vuelve a pintar ESTA tarjeta, con lo que confirmó el servidor:
+        // lo escrito sin guardar en las demás tarjetas (también lo tecleado
+        // mientras se guardaba) se queda en pantalla y no se guarda.
+        await refreshMetaForLiguilla();
+        const typingElsewhere = lgFocusOutsideCard();
         const ret = renderAdminReglas._lgReturn;
-        renderAdminReglas._state.lg = null;
-        repaint();
+        lgResetCardState(st);
+        repaintCard(typingElsewhere ? null : "qz-r-lg-save");
+        toast("✅ Listo, las reglas de liguilla quedaron guardadas.", 5000);
         if(ret) toast(`Ahora puedes publicar ${ret.title} desde Jornadas.`, 5000);
+        return;
       }
+      if(r.error === "liguilla_rules_changed" || r.error === "liguilla_rules_locked"){
+        // Otro admin guardó (o publicó la liguilla) mientras tanto: se muestra
+        // lo vigente y no se sobrescribe nada.
+        await refreshMetaForLiguilla();
+        lgResetCardState(st);
+        repaintCard(null);
+        lgScrollToCard();
+        const msg = r.error === "liguilla_rules_locked"
+          ? "La liguilla ya se publicó y sus reglas quedaron fijas mientras tanto. Ya ves las vigentes; si hace falta, corrige los puntos. No se cambió nada."
+          : "Otro administrador cambió las reglas de liguilla mientras tanto. Ya ves las vigentes; revisa y vuelve a guardar. No se cambió nada.";
+        setupFieldError("qz-r-lg-err", msg);
+        toast(msg, 7000);
+        return;
+      }
+      if(r.error === "liguilla_admin_required") await refreshMetaForLiguilla();
+      setupFieldError("qz-r-lg-err", lgSaveErrorMessage(r));
     });
+  }
+
+  // ---- admin: recordatorio de liguilla (Liga MX, desde la jornada 15) --------
+  // Sólo con la liga GUARDADA en la quiniela (nunca el valor de respaldo del
+  // editor manual), sólo con jornadas publicadas de la fase regular (no los
+  // borradores importados) y sólo mientras no haya reglas de liguilla
+  // guardadas ni fijas. Se va solo con un guardado válido.
+  const LIGA_MX_LEAGUE_ID = "4350";
+  const LG_REMINDER_FROM_ROUND = 15;
+  function liguillaReminderDue(){
+    if(!LG || !currentUser || !currentUser.isAdmin) return false;
+    const league = meta.settings && meta.settings.sportsdbLeagueId;
+    if(league == null || String(league) !== LIGA_MX_LEAGUE_ID) return false;
+    if(meta.liguillaLock || lgConfigRules()) return false;
+    return (meta.rounds || []).some(r => r && r.published !== false && !isLg(r) && Number(r.number) >= LG_REMINDER_FROM_ROUND);
+  }
+  // «Ahora no»: se recuerda en ESTE navegador por quiniela y por torneo. El
+  // torneo es el ciclo que lleva el servidor (plan.tournament.cycle), que
+  // cambia tanto al cerrar como al «Empezar un torneo nuevo» sin cerrar, así
+  // que en el torneo siguiente vuelve a aparecer. Sin el ciclo (plan sin
+  // leer) se muestra y el descarte no se guarda. Es sólo orientación: las
+  // reglas se siguen configurando desde Admin → Tus reglas, y el servidor
+  // sigue exigiéndolas antes de publicar la liguilla.
+  function lgReminderCycle(){
+    const c = planStateSlug === SLUG && planState && planState.tournament ? planState.tournament.cycle : null;
+    return Number.isSafeInteger(c) && c > 0 ? c : null;
+  }
+  function lgReminderDismissKey(){
+    const cycle = lgReminderCycle();
+    return cycle == null ? null : "qracks_lg_reminder_dismissed_" + (SLUG || "root") + "_c" + cycle;
+  }
+  function lgReminderDismissed(){
+    const key = lgReminderDismissKey();
+    if(!key) return false;
+    try{ return window.localStorage.getItem(key) === "1"; }
+    catch(e){ return false; } // sin almacenamiento se sigue mostrando: el descarte no se puede recordar
+  }
+  function dismissLgReminder(){
+    const key = lgReminderDismissKey();
+    if(!key) return;
+    try{ window.localStorage.setItem(key, "1"); }catch(e){}
+  }
+  // Antes de pintar: el ciclo del torneo sale del plan (sólo si el
+  // recordatorio aplica; lo normal es que ya esté en memoria).
+  async function prepareLiguillaReminder(){
+    if(!liguillaReminderDue()) return;
+    try{ await loadPlan(); }catch(e){}
+  }
+  function liguillaReminderHtml(){
+    if(!liguillaReminderDue() || lgReminderDismissed()) return "";
+    return `
+      <p class="qz-lg-remind" role="note" id="qz-lg-remind">
+        <span id="qz-lg-remind-t">🏆 La liguilla se acerca: configura cómo se ganarán sus puntos antes de publicar su primera jornada.</span>
+        <span class="qz-lg-remind-actions"><button class="qz-linkbtn" data-lg-remind>Configurar liguilla</button><span aria-hidden="true"> · </span><button class="qz-linkbtn" data-lg-remind-later>Ahora no</button></span>
+      </p>`;
+  }
+  function wireLiguillaReminder(container){
+    container.querySelectorAll("[data-lg-remind]").forEach(b => b.addEventListener("click", async () => {
+      activeTab = "admin";
+      adminSubTab = "reglas";
+      renderAdminReglas._scrollToLg = true;
+      await render();
+    }));
+    container.querySelectorAll("[data-lg-remind-later]").forEach(b => b.addEventListener("click", () => {
+      dismissLgReminder();
+      const line = b.closest(".qz-lg-remind");
+      // El foco no se pierde al quitar la línea: pasa al siguiente elemento
+      // enfocable de la pantalla (o al contenedor), sin mover la vista.
+      const next = line && line.parentElement
+        ? [...line.parentElement.querySelectorAll("button, a[href], input, select, textarea, [tabindex]")]
+            .find(el => !line.contains(el) && (line.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))
+        : null;
+      if(line) line.remove();
+      const target = next || container;
+      if(target === container && !container.hasAttribute("tabindex")) container.setAttribute("tabindex", "-1");
+      if(target && target.focus) target.focus({ preventScroll: true });
+      toast("Listo, no te lo recordamos en este torneo. Puedes configurar la liguilla cuando quieras en Admin → Tus reglas.", 6000);
+    }));
   }
 
   // ---- admin: publicar una jornada de liguilla -------------------------------
   // Un solo flujo: sin reglas, se configuran primero; con reglas y sin
   // candado, se confirma que quedan fijas. El servidor revisa lo mismo.
+  // Al publicar la primera jornada de liguilla, las reglas que se fijan son las
+  // que quien publica vio y confirmó. Si otro admin las cambió en medio, el
+  // servidor no publica nada (409 liguilla_rules_changed): se traen las
+  // vigentes y se avisa, para volver a confirmar con ellas.
+  async function lgRulesChangedOnPublish(){
+    await refreshMetaForLiguilla();
+    await renderAdmin(document.getElementById("qz-main"));
+    const now = lgConfigRules();
+    toast(`Otro administrador cambió las reglas de liguilla antes de publicar: no se publicó nada.${now ? " Ahora son: " + lgRulesSummary(now) + "." : ""} Revísalas y vuelve a publicar.`, 9000);
+  }
   async function lgPublishGate(round){
     if(!isLg(round)) return true;
     // Fuera de Liga MX no se publica liguilla (el servidor tampoco lo acepta):
@@ -11746,6 +12090,10 @@
     "resultados.calificar": "Aquí ves lo que respondió cada quien. Marca «¿Atinó?» a quien acertó: esos puntos cuentan desde ese momento. La Tabla los muestra en cuanto hay resultados publicados de alguna jornada.",
   });
   const helpForced = new Set();
+  // Ayudas con una sola acción: «Entendido» la cierra (y se recuerda); un
+  // «Ocultar» al lado decía lo mismo. Sólo las listadas aquí; las demás
+  // conservan sus dos acciones.
+  const HELP_SINGLE_ACTION = new Set(["reglas.puntos"]);
   // MS2: whether this quiniela keeps a record of payments at all (a fee, a
   // penalty, or someone already marked as paid). Without it, the Tabla does
   // not show a fee of $0 and a «Pagó» column of ❌ from day one.
@@ -11768,7 +12116,7 @@
         <p>${esc(HELP_TEXTS[featureId])}</p>
         <div class="qz-help-actions">
           <button class="btn btn-ghost btn-sm" data-help-ok="${esc(featureId)}">Entendido</button>
-          <button class="qz-linkbtn" data-help-hide="${esc(featureId)}">Ocultar</button>
+          ${HELP_SINGLE_ACTION.has(featureId) ? `` : `<button class="qz-linkbtn" data-help-hide="${esc(featureId)}">Ocultar</button>`}
         </div>
       </div>`;
   }
@@ -11993,6 +12341,22 @@
   }
   // opts.quick: a repaint of this same screen (no «Cargando…», no reload of
   // the picks it already has).
+  // Los campos de la penalización (o el aviso de «Apagada»). El interruptor sólo
+  // vuelve a pintar esta parte: lo escrito sin guardar en las demás tarjetas se
+  // queda. Sin cambios respecto a como se pintaba dentro de Tus reglas.
+  function reglasPenaltyFieldsHtml(pen){
+    return pen.enabled ? `
+              <div class="row2 qz-row-narrow">
+                <div class="field"><label for="qz-r-pen-points">Puntos que se restan por jornada</label><input type="text" inputmode="numeric" id="qz-r-pen-points" value="${esc(pen.points)}" autocomplete="off"></div>
+                <div class="field"><label for="qz-r-pen-start">Empieza en la jornada</label><input type="text" inputmode="numeric" id="qz-r-pen-start" value="${esc(pen.start)}" placeholder="Ej. ${esc(nextRoundNumber())}" autocomplete="off"></div>
+              </div>
+              <p class="muted qz-tight">Si esa persona te paga y la marcas como «Pagó», ya no se le restan puntos en las jornadas siguientes. Lo que ya se le restó se queda.</p>
+            ` : `<p class="muted qz-tight">Apagada: no se resta nada por no pagar.</p>`;
+  }
+  // El formulario de la penalización a partir de lo guardado.
+  function penFormFromPenalty(penalty){
+    return { enabled: !!penalty.enabled, start: penalty.startsAtRound != null ? String(penalty.startsAtRound) : "", points: String(penalty.pointsPerRound != null ? penalty.pointsPerRound : 1) };
+  }
   async function renderAdminReglas(body, opts){
     if(!(opts && opts.quick)){
       body.innerHTML = `<div class="card"><p class="muted" role="status">Cargando…</p></div>`;
@@ -12008,19 +12372,40 @@
     const points = s.pointsPerCorrectPick != null ? s.pointsPerCorrectPick : 1;
     const fee = typeof s.entryFee === "number" ? s.entryFee : 0;
     const penalty = meta.paymentPenalty || { enabled: false, startsAtRound: null, pointsPerRound: 1 };
-    if(!st.pen) st.pen = { enabled: !!penalty.enabled, start: penalty.startsAtRound != null ? String(penalty.startsAtRound) : "", points: String(penalty.pointsPerRound != null ? penalty.pointsPerRound : 1) };
+    if(!st.pen) st.pen = penFormFromPenalty(penalty);
     const noPasswordYet = needsAdminPasswordToPublish();
     const unlocked = ownerUnlocked || !!ownerPasswordCache;
-    const bets = meta.customBets || [];
-    const tBets = bets.filter(b => b.scope === "temporada");
-    const jBets = bets.filter(b => b.scope === "jornada");
-    if(st.grade && !tBets.some(b => b.id === st.grade)) st.grade = null;
-    const gradeBet = tBets.find(b => b.id === st.grade) || tBets[0] || null;
     const lockLine = noPasswordYet
       ? `<p class="muted qz-tight">🔒 Los puntos y la cuota se protegen con tu contraseña de administrador. ${isCreator(currentUser) ? "La creas al publicar tu primera jornada o en Ajustes." : "La configura quien creó la quiniela."}</p>`
       : `<p class="muted qz-tight">🔒 Para cambiarlos, desbloquea con tu contraseña de administrador (arriba).</p>`;
-    const cardsHtml = bets.map((b, i, all) => reglasBetCardHtml(b, i, all)).join("");
-    const formHtml = st.form ? reglasBetFormHtml(st.form) : "";
+    // La sección de preguntas extra y lo que depende de su lista (calificar las
+    // del torneo, la nota de las de cada jornada), pintadas desde la meta
+    // vigente: así se pueden volver a pintar solas, sin rehacer las demás
+    // tarjetas (ni lo escrito en ellas sin guardar).
+    const extrasSectionHtml = () => {
+      const cardsHtml = (meta.customBets || []).map((b, i, all) => reglasBetCardHtml(b, i, all)).join("");
+      const formHtml = st.form ? reglasBetFormHtml(st.form) : "";
+      return `<section class="card qz-r-wide" aria-labelledby="qz-r-extras-t">
+            <div class="qz-sec-head"><div class="eyebrow" id="qz-r-extras-t">Preguntas extra</div>${helpLinkHtml("reglas.extras")}</div>
+            ${helpBlockHtml("reglas.extras")}
+            <div class="qz-qlist">${cardsHtml || `<p class="muted">Todavía no tienes preguntas extra.</p>`}</div>
+            ${st.form ? formHtml : `<button class="btn btn-ghost qz-add-q" id="qz-rb-new">+ Añadir otra pregunta</button>`}
+          </section>`;
+    };
+    const gradeSectionHtml = () => {
+      const tBets = (meta.customBets || []).filter(b => b.scope === "temporada");
+      if(st.grade && !tBets.some(b => b.id === st.grade)) st.grade = null;
+      const gradeBet = tBets.find(b => b.id === st.grade) || tBets[0] || null;
+      return tBets.length ? `
+          <section class="card qz-r-wide" aria-labelledby="qz-r-grade-t">
+            <div class="eyebrow" id="qz-r-grade-t">Calificar preguntas del torneo</div>
+            <div class="field qz-field-select"><label for="qz-r-grade-sel">Pregunta</label>
+              <select id="qz-r-grade-sel">${tBets.map(b => `<option value="${esc(b.id)}" ${gradeBet && gradeBet.id === b.id ? "selected" : ""}>${esc(b.label)}</option>`).join("")}</select></div>
+            <div id="qz-r-grade-body"></div>
+          </section>` : ``;
+    };
+    const whenJornadaHtml = () => (meta.customBets || []).some(b => b.scope === "jornada")
+      ? `<p class="muted qz-tight">Las preguntas de cada jornada se califican en Admin → Resultados, en la jornada que corresponde.</p><button class="btn btn-ghost btn-sm" id="qz-r-go-results">Ir a Resultados</button>` : ``;
     // R2: what the first publish could not store (someone else saved first),
     // kept for this admin until reviewed; nothing of it is applied by itself.
     const pending = loadSetupPending();
@@ -12084,30 +12469,13 @@
               </div>
               <button type="button" class="qz-switch" role="switch" aria-checked="${st.pen.enabled ? "true" : "false"}" aria-labelledby="qz-r-pen-t" id="qz-r-pen-sw"><span></span></button>
             </div>
-            ${st.pen.enabled ? `
-              <div class="row2 qz-row-narrow">
-                <div class="field"><label for="qz-r-pen-points">Puntos que se restan por jornada</label><input type="text" inputmode="numeric" id="qz-r-pen-points" value="${esc(st.pen.points)}" autocomplete="off"></div>
-                <div class="field"><label for="qz-r-pen-start">Empieza en la jornada</label><input type="text" inputmode="numeric" id="qz-r-pen-start" value="${esc(st.pen.start)}" placeholder="Ej. ${esc(nextRoundNumber())}" autocomplete="off"></div>
-              </div>
-              <p class="muted qz-tight">Si esa persona te paga y la marcas como «Pagó», ya no se le restan puntos en las jornadas siguientes. Lo que ya se le restó se queda.</p>
-            ` : `<p class="muted qz-tight">Apagada: no se resta nada por no pagar.</p>`}
+            <div id="qz-r-pen-fields" style="display:contents">${reglasPenaltyFieldsHtml(st.pen)}</div>
             <p class="qz-field-error" id="qz-r-pen-err" role="alert" hidden></p>
             <button class="btn btn-primary" id="qz-r-pen-save" ${st.pen.enabled === !!penalty.enabled && !st.pen.enabled ? "hidden" : ""}>Guardar penalización</button>
           </section>
-          ${lgAvailable() ? reglasLiguillaCardHtml(st.lg, unlocked, noPasswordYet) : ``}
-          <section class="card qz-r-wide" aria-labelledby="qz-r-extras-t">
-            <div class="qz-sec-head"><div class="eyebrow" id="qz-r-extras-t">Preguntas extra</div>${helpLinkHtml("reglas.extras")}</div>
-            ${helpBlockHtml("reglas.extras")}
-            <div class="qz-qlist">${cardsHtml || `<p class="muted">Todavía no tienes preguntas extra.</p>`}</div>
-            ${st.form ? formHtml : `<button class="btn btn-ghost qz-add-q" id="qz-rb-new">+ Añadir otra pregunta</button>`}
-          </section>
-          ${tBets.length ? `
-          <section class="card qz-r-wide" aria-labelledby="qz-r-grade-t">
-            <div class="eyebrow" id="qz-r-grade-t">Calificar preguntas del torneo</div>
-            <div class="field qz-field-select"><label for="qz-r-grade-sel">Pregunta</label>
-              <select id="qz-r-grade-sel">${tBets.map(b => `<option value="${esc(b.id)}" ${gradeBet && gradeBet.id === b.id ? "selected" : ""}>${esc(b.label)}</option>`).join("")}</select></div>
-            <div id="qz-r-grade-body"></div>
-          </section>` : ``}
+          ${lgAvailable() ? reglasLiguillaCardHtml(st.lg, !!(currentUser && currentUser.isAdmin), false) : ``}
+          <div id="qz-r-extras-slot"></div>
+          ${gradeSectionHtml()}
           <section class="card" aria-labelledby="qz-r-when-t">
             <div class="eyebrow" id="qz-r-when-t">Cuándo se suman los puntos</div>
             <ul class="qz-when">
@@ -12117,12 +12485,17 @@
               <li><strong>Penalización:</strong> cuando cierra una jornada publicada y la persona no ha pagado.</li>
             </ul>
             ${tableShowsScores() ? `` : `<p class="muted qz-tight">La Tabla de posiciones aparece cuando publicas los resultados de la primera jornada. Los puntos que marques antes ya cuentan y se verán ahí.</p>`}
-            ${jBets.length ? `<p class="muted qz-tight">Las preguntas de cada jornada se califican en Admin → Resultados, en la jornada que corresponde.</p><button class="btn btn-ghost btn-sm" id="qz-r-go-results">Ir a Resultados</button>` : ``}
+            <div id="qz-r-when-jbets" style="display:contents">${whenJornadaHtml()}</div>
           </section>
         </div>
       </div>
     `;
     wireHelp(body, repaint);
+    // La sección de preguntas extra entra DESPUÉS de conectar la ayuda del resto
+    // de la pantalla: su «Cómo funciona» lo conecta ella misma (wireExtrasHelp)
+    // y sólo la vuelve a pintar a ella, sin manejadores repetidos.
+    const extrasSlot = document.getElementById("qz-r-extras-slot");
+    if(extrasSlot) extrasSlot.outerHTML = extrasSectionHtml();
     const pendingDone = document.getElementById("qz-r-pending-done");
     if(pendingDone) pendingDone.addEventListener("click", () => { clearSetupPending(); repaint(); });
     // Unlock: the same check as Ajustes, so later writes carry the password.
@@ -12143,8 +12516,11 @@
     }
     const goPeople = document.getElementById("qz-r-go-people");
     if(goPeople) goPeople.addEventListener("click", () => { adminSubTab = "participantes"; renderAdmin(document.getElementById("qz-main")); });
+    const wireGoResults = () => {
     const goResults = document.getElementById("qz-r-go-results");
     if(goResults) goResults.addEventListener("click", () => { adminSubTab = "resultados"; renderAdmin(document.getElementById("qz-main")); });
+    };
+    wireGoResults();
     // A protected rule saved with the admin password; the server keeps the old
     // value without it (ruleFieldsKept), and that is said, never absorbed.
     async function saveProtected(field, value, errId, okMsg){
@@ -12168,6 +12544,8 @@
       return true;
     }
     if(lgAvailable()) wireReglasLiguilla(body, st.lg, repaint, saveProtected);
+    // Desde el recordatorio de liguilla: la vista va a su tarjeta.
+    if(renderAdminReglas._scrollToLg){ renderAdminReglas._scrollToLg = false; lgScrollToCard(); }
     const pointsInput = document.getElementById("qz-r-points");
     if(pointsInput){
       pointsInput.addEventListener("input", () => {
@@ -12211,11 +12589,42 @@
       if(pp) st.pen.points = pp.value;
       if(ps) st.pen.start = ps.value;
       st.pen.enabled = !st.pen.enabled;
-      repaint();
+      // Sólo la tarjeta de penalización: el interruptor, sus campos (con lo que
+      // ya se había escrito) y el botón. No guarda nada; el foco se queda aquí.
+      penSw.setAttribute("aria-checked", st.pen.enabled ? "true" : "false");
+      const box = document.getElementById("qz-r-pen-fields");
+      if(!box){ repaint(); return; }
+      box.innerHTML = reglasPenaltyFieldsHtml(st.pen);
+      setupFieldError("qz-r-pen-err", "");
+      const saveBtn = document.getElementById("qz-r-pen-save");
+      if(saveBtn) saveBtn.hidden = st.pen.enabled === !!(meta.paymentPenalty || {}).enabled && !st.pen.enabled;
     });
+    // Después de guardar (o de cancelar el apagado) sólo se vuelve a pintar la
+    // tarjeta de penalización: lo escrito sin guardar en las demás tarjetas se
+    // queda, y no se guarda. Devuelve false si la tarjeta ya no está.
+    const paintPenaltyCard = () => {
+      const box = document.getElementById("qz-r-pen-fields");
+      const sw = document.getElementById("qz-r-pen-sw");
+      if(!box || !sw) return false;
+      sw.setAttribute("aria-checked", st.pen.enabled ? "true" : "false");
+      box.innerHTML = reglasPenaltyFieldsHtml(st.pen);
+      setupFieldError("qz-r-pen-err", "");
+      const saveBtn = document.getElementById("qz-r-pen-save");
+      if(saveBtn) saveBtn.hidden = st.pen.enabled === !!(meta.paymentPenalty || {}).enabled && !st.pen.enabled;
+      return true;
+    };
+    // ¿El admin está escribiendo en otra tarjeta? Entonces no se le quita el foco.
+    const penFocusOutsideCard = () => {
+      const a = document.activeElement;
+      const sw = document.getElementById("qz-r-pen-sw");
+      const sec = sw && sw.closest("section");
+      return !!(a && a !== document.body && sec && !sec.contains(a));
+    };
     document.getElementById("qz-r-pen-save").addEventListener("click", async (e) => {
       // Read first: once something was awaited (the confirmation), currentTarget is null.
       const btn = e.currentTarget;
+      // Lo guardado AHORA (la pantalla ya no se rehace tras cada guardado).
+      const penalty = meta.paymentPenalty || { enabled: false, startsAtRound: null, pointsPerRound: 1 };
       let next;
       if(st.pen.enabled){
         const pp = document.getElementById("qz-r-pen-points"), ps = document.getElementById("qz-r-pen-start");
@@ -12236,7 +12645,7 @@
           const ok = await qzConfirm("Hoy la penalización le resta " + total + " " + pointsWord(total) + " en total a " + effective.length + " " + (effective.length === 1 ? "persona" : "personas") + ". Si la apagas, dejas de restar puntos y esos descuentos dejan de contar en la tabla mientras esté apagada; quedan guardados y regresan si la vuelves a activar.",
             { title: "¿Apagar la penalización?", confirmLabel: "Apagar", cancelLabel: "Cancelar" });
           // Cancelled: nothing saved, and the switch shows what is stored again.
-          if(!ok){ st.pen.enabled = true; repaint(); return; }
+          if(!ok){ st.pen.enabled = true; if(!paintPenaltyCard()) repaint(); return; }
         }
         next = { ...penalty, enabled: false };
       }
@@ -12255,13 +12664,99 @@
         setupFieldError("qz-r-pen-err", humanizeError(result.error, result));
         return;
       }
-      st.pen = null;
+      // La tarjeta muestra lo que confirmó el servidor.
+      st.pen = penFormFromPenalty(meta.paymentPenalty || { enabled: false, startsAtRound: null, pointsPerRound: 1 });
+      const typingElsewhere = penFocusOutsideCard();
       toast(next.enabled ? "✅ Listo, la penalización quedó guardada." : "✅ Listo, la penalización quedó apagada.");
-      repaint();
+      if(!paintPenaltyCard()){ st.pen = null; repaint(); return; }
+      if(!typingElsewhere){
+        const saveBtn = document.getElementById("qz-r-pen-save");
+        const target = saveBtn && !saveBtn.hidden ? saveBtn : document.getElementById("qz-r-pen-sw");
+        if(target) target.focus({ preventScroll: true });
+      }
     });
     // Questions.
+    // Sólo la sección de preguntas extra se vuelve a pintar (desde la meta
+    // vigente) y se vuelve a conectar: lo escrito sin guardar en las demás
+    // tarjetas se queda. `focus`: el id (o una función que da el elemento) que
+    // recibe el foco, salvo que el admin esté escribiendo en otra tarjeta.
+    const extrasSection = () => { const t = document.getElementById("qz-r-extras-t"); return t ? t.closest("section") : null; };
+    const repaintExtras = (focus) => {
+      const sec = extrasSection();
+      if(!sec){ repaint(); return; }
+      // Pinta lo que ya está en `st.form`: quien llama decide si antes lleva lo
+      // escrito al estado (la plantilla, por ejemplo, ya calculó sus sugeridos).
+      const a = document.activeElement;
+      const typingElsewhere = !!(a && a !== document.body && a.isConnected && !sec.contains(a));
+      sec.outerHTML = extrasSectionHtml();
+      wireNewBtn(); wireBetEdit(); wireBetForm(); wireBetCards(); wireExtrasHelp();
+      if(typingElsewhere || !focus) return;
+      const f = typeof focus === "function" ? focus() : document.getElementById(focus);
+      if(f) f.focus({ preventScroll: true });
+    };
+    // Tras guardar una pregunta nueva: su sección y las tarjetas que dependen
+    // de la lista (no guardan nada escrito por el admin).
+    const repaintAfterNewBet = (scope) => {
+      repaintExtras("qz-rb-new");
+      if(scope === "temporada") repaintGradeSection();
+      if(scope === "jornada") repaintWhenJornada();
+    };
+    // Lo que depende de la lista (calificar las del torneo y la nota de las de
+    // cada jornada). Ninguna de las dos guarda nada escrito por el admin: las
+    // casillas de «¿Acertó?» se guardan al marcarlas.
+    const repaintGradeSection = () => {
+      const t = document.getElementById("qz-r-grade-t");
+      const old = t && t.closest("section");
+      const html = gradeSectionHtml();
+      if(old){ if(html) old.outerHTML = html; else old.remove(); }
+      else if(html){ const ex = document.getElementById("qz-r-extras-t"); if(ex) ex.closest("section").insertAdjacentHTML("afterend", html); }
+      wireGrade();
+    };
+    const repaintWhenJornada = () => {
+      const when = document.getElementById("qz-r-when-jbets");
+      if(when){ when.innerHTML = whenJornadaHtml(); wireGoResults(); }
+    };
+    // «Editar» y «Quitar» (o un conflicto que trajo la lista del servidor):
+    // la sección y lo que depende de su lista, sin las demás tarjetas.
+    const repaintBetLists = (focus) => {
+      repaintExtras(focus);
+      repaintGradeSection();
+      repaintWhenJornada();
+    };
+    // El foco vuelve al «Editar» de esa pregunta (o, si ya no está, a «+ Añadir
+    // otra pregunta»).
+    const betEditFocus = (id) => () => [...document.querySelectorAll("[data-rb-edit]")].find(x => x.dataset.rbEdit === id) || document.getElementById("qz-rb-new");
+    // «Cómo funciona» de esta sección: abrirla o cerrarla sólo la vuelve a
+    // pintar a ella; el foco queda en «Entendido» o, cerrada, en el enlace.
+    // Antes de pintar, lo escrito en el formulario abierto pasa al estado para
+    // que abrir o cerrar la ayuda no lo borre.
+    const keepExtrasDraft = () => {
+      if(!st.form) return;
+      const ft = document.getElementById("qz-rb-text"), fp = document.getElementById("qz-rb-points"), fc = document.getElementById("qz-rb-closes");
+      if(ft) st.form.text = ft.value;
+      if(fp) st.form.points = fp.value;
+      if(fc) st.form.closes = fc.value;
+    };
+    const wireExtrasHelp = () => {
+      const sec = extrasSection();
+      if(sec) wireHelp(sec, () => { keepExtrasDraft(); repaintExtras(() => { const s2 = extrasSection(); return s2 && (s2.querySelector("[data-help-ok]") || s2.querySelector("[data-help-open]")); }); });
+    };
+    wireExtrasHelp();
+    const wireNewBtn = () => {
     const newBtn = document.getElementById("qz-rb-new");
-    if(newBtn) newBtn.addEventListener("click", () => { st.form = { id: null, template: "", text: "", scope: "", points: "", closes: "" }; repaint(); });
+    // Abrir el formulario sólo cambia la sección de preguntas extra (el botón
+    // por el formulario): lo escrito sin guardar en las demás tarjetas se queda
+    // y no se guarda nada. El foco va al primer control editable.
+    if(newBtn) newBtn.addEventListener("click", () => {
+      st.form = { id: null, template: "", text: "", scope: "", points: "", closes: "" };
+      if(!newBtn.isConnected){ repaint(); return; }
+      newBtn.outerHTML = reglasBetFormHtml(st.form);
+      wireBetForm();
+      const first = document.querySelector("#qz-rb-form select:not([disabled]), #qz-rb-form input:not([disabled])");
+      if(first) first.focus();
+    });
+    };
+    wireNewBtn();
     // El formulario se pinta al final de la lista: al abrirlo con «Editar» se
     // lleva a la vista, debajo del menú fijo, y el foco va a «Pregunta» (o al
     // primer campo editable si es una pregunta de plantilla), para que no
@@ -12312,22 +12807,34 @@
         setTimeout(() => ro.disconnect(), 1500);
       }
     }
+    // (Los cuerpos de estas funciones conservan su sangría original.)
+    const wireBetEdit = () => {
+    const bets = meta.customBets || [];
     body.querySelectorAll("[data-rb-edit]").forEach(b => b.addEventListener("click", () => {
       const bet = bets.find(x => x.id === b.dataset.rbEdit);
       if(!bet) return;
       const tpl = EXTRA_TEMPLATES.find(t => t.text === bet.label && t.scope === bet.scope);
       st.form = { id: bet.id, template: tpl ? tpl.key : EXTRA_CUSTOM_KEY, text: bet.label, scope: bet.scope, points: String(bet.points), closes: bet.scope === "temporada" ? betFormCloses(bet) : "" };
-      repaint();
+      // Sólo su sección: lo escrito sin guardar en las demás tarjetas se queda.
+      repaintExtras();
       showReglasForm();
     }));
+    };
+    wireBetEdit();
+    // Los controles del formulario de pregunta (si está abierto). Se conectan al
+    // pintar la pantalla y al abrir el formulario con «+ Añadir otra pregunta».
+    // (El cuerpo conserva su sangría original para no mover su historial.)
+    const wireBetForm = () => {
     const tplSel = document.getElementById("qz-rb-tpl");
     if(tplSel) tplSel.addEventListener("change", () => {
+      // Lo ya escrito (texto, puntos, cierre) se queda si sigue valiendo.
+      keepTyped();
       const t = extraTemplate(tplSel.value);
       st.form.template = tplSel.value;
       if(!st.form.points) st.form.points = String(t ? t.points : EXTRA_CUSTOM_POINTS);
       if(!t && !st.form.scope) st.form.scope = "jornada";
       if(!st.form.closes){ const first = closableRounds().find(r => r.published !== false) || closableRounds()[0]; if(first) st.form.closes = String(first.number); }
-      repaint();
+      repaintExtras("qz-rb-tpl");
     });
     const keepTyped = () => {
       const t = document.getElementById("qz-rb-text"), p = document.getElementById("qz-rb-points"), c = document.getElementById("qz-rb-closes");
@@ -12343,8 +12850,11 @@
     };
     body.querySelectorAll('input[name="qz-rb-scope"]').forEach(r => r.addEventListener("change", () => {
       keepTyped();
-      if(formTypeLocked()){ toast(BET_TYPE_LOCKED_MSG, 6000); repaint(); return; }
-      st.form.scope = r.value; st.form.scopeTouched = true; repaint();
+      const scopeFocus = () => document.querySelector('#qz-rb-form input[name="qz-rb-scope"]:checked');
+      if(formTypeLocked()){ toast(BET_TYPE_LOCKED_MSG, 6000); repaintExtras(scopeFocus); return; }
+      st.form.scope = r.value; st.form.scopeTouched = true;
+      // Nueva o editada: sólo su sección.
+      repaintExtras(scopeFocus);
     }));
     const formRetry = document.getElementById("qz-rb-form-retry");
     if(formRetry) formRetry.addEventListener("click", () => {
@@ -12352,7 +12862,13 @@
       retryPicksLoad(formRetry, () => renderAdminReglas(body, { quick: true }), () => document.querySelector('#qz-rb-form fieldset.qz-scope:not([disabled]) input[name="qz-rb-scope"]:checked') || document.getElementById("qz-rb-text"));
     });
     const cancelForm = document.getElementById("qz-rb-cancel");
-    if(cancelForm) cancelForm.addEventListener("click", () => { st.form = null; repaint(); });
+    // Cancelar sólo descarta el borrador de la pregunta (no guarda nada). El
+    // foco vuelve a «+ Añadir otra pregunta» o, al editar, a su «Editar».
+    if(cancelForm) cancelForm.addEventListener("click", () => {
+      const editId = st.form && st.form.id;
+      st.form = null;
+      repaintExtras(editId ? betEditFocus(editId) : "qz-rb-new");
+    });
     const saveForm = document.getElementById("qz-rb-save");
     if(saveForm) saveForm.addEventListener("click", async () => {
       keepTyped();
@@ -12361,7 +12877,7 @@
       const editingBet = f.id ? meta.customBets.find(b => b.id === f.id) : null;
       // La quitaron desde otra pestaña o dispositivo: no se vuelve a crear como
       // pregunta nueva sin que el admin lo pida.
-      if(f.id && !editingBet){ st.form = null; repaint(); toast(BET_GONE_MSG, 6000); return; }
+      if(f.id && !editingBet){ st.form = null; repaintBetLists("qz-rb-new"); toast(BET_GONE_MSG, 6000); return; }
       const tpl = extraTemplate(f.template);
       const problem = extraQuestionProblem({ template: f.template, text: f.text, points: f.points }, meta.customBets.map(b => ({ key: b.id, text: b.label })), f.id);
       if(problem){ setupFieldError("qz-rb-err", problem); return; }
@@ -12380,7 +12896,7 @@
       const blockTypeChange = () => {
         f.scope = editingBet.scope;
         f.scopeTouched = false;
-        repaint();
+        repaintExtras("qz-rb-save");
         toast(BET_TYPE_LOCKED_MSG + " No se guardó nada.", 6000);
       };
       if(typeChangeBlocked()){ blockTypeChange(); return; }
@@ -12397,7 +12913,7 @@
       // It closed while this form was open: the close it had stays.
       if(scope === "temporada" && betCloseFixed(editingBet) && f.closes !== "" && parsePositiveInt(f.closes) !== editingBet.closesAtRound){
         f.closes = String(editingBet.closesAtRound);
-        repaint();
+        repaintExtras("qz-rb-save");
         toast("Esta pregunta acaba de cerrar: su cierre ya no se cambia. No se guardó nada.");
         return;
       }
@@ -12457,7 +12973,8 @@
         if(!result.reconciled) meta.customBets = snapshot;
         // Conflicto: la pestaña ya trae lo más reciente del servidor. El
         // formulario se repinta con eso, vuelve a la vista y el aviso queda
-        // dentro de él (no se pierde con el repintado).
+        // dentro de él (no se pierde con el repintado). (Aquí la reconciliación
+        // ya volvió a pintar toda la app: HOTFIX-001.)
         if(result.reconciled && (result.error === "bets_conflict" || result.error === "rounds_conflict")){
           if(st.form && st.form.id && !meta.customBets.some(b => b.id === st.form.id)){ st.form = null; repaint(); toast(BET_GONE_MSG, 6000); return; }
           if(st.form){ st.form.error = humanizeError(result.error, result); st.scrollToForm = true; }
@@ -12470,8 +12987,14 @@
       }
       st.form = null;
       toast(editingBet ? "✅ Listo, la pregunta quedó actualizada." : "✅ Listo, la pregunta quedó guardada.");
-      repaint();
+      // La lista se actualiza con lo que confirmó el servidor, sin rehacer las
+      // demás tarjetas. Al editar, el foco vuelve a su «Editar».
+      if(editingBet) repaintBetLists(betEditFocus(editingBet.id)); else repaintAfterNewBet(scope);
     });
+    };
+    wireBetForm();
+    const wireBetCards = () => {
+    const bets = meta.customBets || [];
     // Reintento de las respuestas sin cargar: sólo lee; al cargar, la tarjeta
     // vuelve con sus conteos verdaderos y el foco va a su «Quitar».
     body.querySelectorAll("[data-rb-retry]").forEach(btn => btn.addEventListener("click", () => {
@@ -12499,20 +13022,36 @@
       meta.participants.forEach(p => { if(p.customBetAnswers) delete p.customBetAnswers[bet.id]; });
       meta.rounds.forEach(r => { if(r.customBetResults) delete r.customBetResults[bet.id]; });
       const result = await setMetaWithError(meta);
+      // Un formulario abierto de otra pregunta conserva lo escrito; el de la
+      // que se quitó se cierra.
+      const keepOpenForm = () => {
+        keepExtrasDraft();
+        if(st.form && st.form.id && !meta.customBets.some(x => x.id === st.form.id)) st.form = null;
+      };
       if(!result.ok){
         if(!result.reconciled){ meta.customBets = betsBefore; meta.participants = participantsSnapshot; meta.rounds = roundsSnapshot; }
         toast(humanizeError(result.error, result));
         return;
       }
       toast("✅ Listo, la pregunta se quitó.");
-      repaint();
+      keepOpenForm();
+      // El foco: «+ Añadir otra pregunta» o, con un formulario abierto, la
+      // primera pregunta que queda (o ese formulario).
+      repaintBetLists(() => document.getElementById("qz-rb-new") || document.querySelector("[data-rb-edit]") || document.getElementById("qz-rb-text"));
     }));
+    };
+    wireBetCards();
     // Grading one tournament question at a time.
+    function wireGrade(){
+    const tBets = (meta.customBets || []).filter(b => b.scope === "temporada");
+    const gradeBet = tBets.find(b => b.id === st.grade) || tBets[0] || null;
     const gradeSel = document.getElementById("qz-r-grade-sel");
     if(gradeSel && gradeBet){
       gradeSel.addEventListener("change", () => { st.grade = gradeSel.value; repaint(); });
       renderReglasGrade(document.getElementById("qz-r-grade-body"), gradeBet);
     }
+    }
+    wireGrade();
   }
   function renderReglasGrade(box, bet){
     const people = meta.participants.slice().sort((a, b) => a.name.localeCompare(b.name, "es", { sensitivity: "base" }));
@@ -13103,8 +13642,11 @@
     const lgTopCardsHtml = !lgAvailable() ? lgStagedHtml() : (renderAdminRondas._org ? lgOrganizerHtml(lgOrganizerPlan())
       : (lgDrafts_rounds().length ? `<div class="card"><div class="eyebrow">Liguilla</div><p class="muted">Organiza qué partidos van en cada jornada borrador (ida, vuelta) antes de publicar. Sólo borradores: nada publicado se mueve.</p><button class="btn btn-ghost btn-sm" id="qz-lg-organize">Organizar partidos</button></div>` : ``))
       + lgStagedHtml();
+    await prepareLiguillaReminder();
+    if(!body.isConnected) return;
     body.innerHTML = `
       ${confirmCompetitionHtml()}
+      ${liguillaReminderHtml()}
       ${createCardHtml}
       ${meta.settings.sportsdbLeagueId ? `
       <div class="card">
@@ -13278,6 +13820,7 @@
           if(!result.reconciled) round.published = false; // roll back the in-memory flip on failure
           btn.disabled = false;
           if(result.error === "plan_lifecycle_limit_reached") showPlanBlock(result);
+          else if(result.error === "liguilla_rules_changed") await lgRulesChangedOnPublish();
           else if(result.error === "admin_password_required"){
             meta.ownerPasswordSet = false;
             await gateFirstPublish(rowEl, "after");
@@ -13486,6 +14029,7 @@
           await gateFirstPublish(publishRow, "before");
           return;
         }
+        if(result.error === "liguilla_rules_changed"){ await lgRulesChangedOnPublish(); return; }
         // MON-002B: a real paywall, built from the server's own refusal,
         // instead of a toast that named a number and offered no way forward.
         showPlanBlock(result);
@@ -13494,6 +14038,7 @@
 
     const lgDraftBtn = document.getElementById("qz-lg-save-draft");
     if(lgDraftBtn) lgDraftBtn.addEventListener("click", () => { renderAdminRondas._lgDraftOnly = true; document.getElementById("qz-publish-round").click(); });
+    wireLiguillaReminder(body);
     body.querySelectorAll("[data-del-round]").forEach(btn => {
       btn.addEventListener("click", () => deleteRoundWithRollback(btn, btn.dataset.delRound));
     });
@@ -14729,6 +15274,14 @@
       }catch(e){ console.error("refresh tras cierre falló", e); }
       // #35: what was being typed belonged to the tournament that just ended.
       clearAllRoundDrafts();
+      // Lo propio de esta pestaña del torneo anterior (pronósticos, la cola y
+      // los borradores de liguilla, respuestas a medias) ya no aplica: el
+      // servidor lo reinició. Nada de eso se envía ni se muestra en el torneo
+      // nuevo (una jornada nueva puede reutilizar un id); lo propio se vuelve a
+      // leer del servidor.
+      try{ window.sessionStorage.removeItem(answerDraftKey()); }catch(e){}
+      lgResetSession();
+      try{ myPicks = await lgReadPicks(currentUser.id); }catch(e){ console.error("lectura de pronósticos tras el cierre falló", e); }
       renderAdminRondas._editingId = null;
       renderAdminRondas._draft = null;
       renderAdminRondas._org = null;

@@ -11,7 +11,7 @@
 // competencia a confirmar + ciclo nuevo. Un interrumpido nunca tiene campeón.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { itest, setup, teardown, dbQuery, call, kvPath, quiniela, closeWithSnapshot } = require("./helpers/realServer");
+const { itest, setup, teardown, dbQuery, call, kvPath, quiniela, closeWithSnapshot, setLiguillaRules } = require("./helpers/realServer");
 
 const own = (q) => ({ "X-Qracks-Auth": q.owner });
 const read = async (q) => (await call("GET", kvPath(q.slug), { headers: own(q) })).body.value;
@@ -30,6 +30,11 @@ const pickAs = (q, who, value) => call("POST", "/api/kv/" + encodeURIComponent(`
 // abierta, r3 borrador; partidos pendientes de colocar; Beto pagó; descuentos.
 async function jugado(tag, { league = null, liguilla = false } = {}) {
   const q = await quiniela(tag, league ? { league } : {});
+  // Las reglas de liguilla se guardan por su ruta (las de un guardado general no cuentan).
+  if (liguilla) {
+    const g = await setLiguillaRules(q, RULES);
+    assert.equal(g.status, 200, JSON.stringify(g.body));
+  }
   let v = await read(q);
   v.rounds = [
     { id: "r1", number: 1, deadline: enHoras(24), results: {}, resultsPublished: false, published: true, matches: [{ id: "m1", teamA: "León", teamB: "Santos" }] },
@@ -37,7 +42,6 @@ async function jugado(tag, { league = null, liguilla = false } = {}) {
     { id: "r3", number: 3, deadline: enHoras(72), results: {}, resultsPublished: false, published: false, matches: [{ id: "m3", teamA: "Atlas", teamB: "Chivas" }] },
   ];
   if (liguilla) {
-    v.settings.liguilla = { ...RULES };
     v.rounds.push({ id: "q1", number: 18, deadline: enHoras(96), results: {}, resultsPublished: false, published: false, stage: "liguilla",
       phase: { round: "quarter", leg: "ida", source: "admin" }, matches: [{ id: "x1", teamA: "Club A", teamB: "Club B" }] });
   }
@@ -134,8 +138,9 @@ test.describe("P1 · torneo nuevo con el tablero vacío (servidor real)", () => 
     let v = await read(q);
     v.settings.sportsdbLeagueId = "4350";
     assert.equal((await write(q, v)).status, 200);
+    const g = await setLiguillaRules(q, RULES);
+    assert.deepEqual([g.status, g.body.mode], [200, "configure"], "el torneo nuevo no tiene candado: " + JSON.stringify(g.body));
     v = await read(q);
-    v.settings.liguilla = { ...RULES };
     v.rounds = [{ id: "n1", number: 18, deadline: enHoras(24), results: {}, resultsPublished: false, published: true, stage: "liguilla",
       phase: { round: "quarter", leg: "ida", source: "admin" }, matches: [{ id: "nm1", teamA: "A", teamB: "B" }] }];
     const w = await write(q, v);
@@ -215,10 +220,10 @@ test.describe("P1 · torneo nuevo con el tablero vacío (servidor real)", () => 
     // Sin jornadas (el tablero ya estaba vacío) su guardado SÍ pasa: lo de la
     // competencia y la liguilla lo decide lo guardado, no esa pestaña.
     const q2 = await quiniela("tn-stale2", { league: "4350" });
-    let v = await read(q2);
-    v.settings.liguilla = { ...RULES };
-    assert.equal((await write(q2, v)).status, 200);
+    const g2 = await setLiguillaRules(q2, RULES);           // reglas guardadas de verdad (por su ruta)
+    assert.equal(g2.status, 200, JSON.stringify(g2.body));
     const pre2 = await read(q2);
+    assert.deepEqual(pre2.settings.liguilla, RULES, "la pestaña vieja las trae");
     assert.equal((await terminar(q2, "interrupted")).status, 200);
     pre2.groupName = "Desde la pestaña vieja";
     const w2 = await write(q2, pre2);
