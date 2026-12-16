@@ -2335,7 +2335,15 @@
     // reutilizar un id); lo propio se vuelve a leer del servidor.
     try{ window.sessionStorage.removeItem(answerDraftKey()); }catch(e){}
     lgResetSession();
-    if(currentUser){ try{ myPicks = await lgReadPicks(currentUser.id); }catch(e){ console.error("lectura de pronósticos tras el cambio de torneo falló", e); } }
+    // Lo releído es de quien lo pidió: si mientras tanto cambió la sesión
+    // («Cambiar usuario») o la quiniela, no se asigna a nadie más.
+    if(currentUser){
+      const who = currentUser.id, slug = SLUG, gen = lgGen;
+      try{
+        const picks = await lgReadPicks(who);
+        if(currentUser && currentUser.id === who && SLUG === slug && lgGen === gen) myPicks = picks;
+      }catch(e){ console.error("lectura de pronósticos tras el cambio de torneo falló", e); }
+    }
     renderAdminRondas._editingId = null;
     renderAdminRondas._draft = null;
     renderAdminRondas._org = null;
@@ -2351,7 +2359,10 @@
   // red, o lo elegido no quedó en el servidor— se pregunta si la jornada sigue
   // existiendo. Si ya no está, la pantalla se pone al día y lo dice; nada se
   // reintenta. Un guardado normal no hace ninguna consulta de más.
-  async function picksRoundGone(round, result){
+  // `stillValid`: la misma comprobación de attemptSavePicks (participante,
+  // quiniela y que no haya un guardado más nuevo). Se repite después de cada
+  // espera: si dejó de valer, no se toca nada y se devuelve true (nada que pintar).
+  async function picksRoundGone(round, result, stillValid){
     const base = (myPicksBase || {})[round.id] || {}, mine = myPicks[round.id] || {};
     const kept = (round.matches || []).every(x => picksJson(base[x.id]) === picksJson(mine[x.id]));
     const odd = result.ok ? (!!(result.conflicts && result.conflicts.length) || !kept)
@@ -2359,9 +2370,11 @@
     if(!odd) return false;
     let fresh = null;
     try{ fresh = await getMeta({ owner: adminOrOwnerCred() }); }catch(e){ return false; }
+    if(!stillValid()) return true;   // cambió la sesión o hay un guardado más nuevo: nada de esto es suyo
     if(!fresh || !Array.isArray(fresh.rounds) || fresh.rounds.some(r => r && r.id === round.id)) return false;
     const ended = (Array.isArray(fresh.pastTournaments) ? fresh.pastTournaments.length : 0) > (Array.isArray(meta.pastTournaments) ? meta.pastTournaments.length : 0);
     await adoptTournamentChange(fresh);
+    if(!stillValid()) return true;
     renderApp();
     toast(ended
       ? "Este torneo ya terminó y empezó uno nuevo. Actualizamos la pantalla: ese pronóstico no se guardó."
@@ -2928,11 +2941,14 @@
     const hadFocus = !!(document.activeElement && statusEl.contains(document.activeElement));
     if(!suppressLoadingAndSuccess) statusEl.innerHTML = `<span class="muted">Guardando…</span>`;
     const result = await setPicksWithError(context.participantId, myPicks);
-    const contextStillValid = saveSequence[seqKey] === mySeq
+    const stillValid = () => saveSequence[seqKey] === mySeq
       && !!currentUser && currentUser.id === context.participantId
       && SLUG === context.slug;
-    if(!contextStillValid) return result.ok; // stale response, or the session/participant changed since — never touch the screen
-    if(await picksRoundGone(round, result)) return false;
+    if(!stillValid()) return result.ok; // stale response, or the session/participant changed since — never touch the screen
+    if(await picksRoundGone(round, result, stillValid)) return false;
+    // Otra vez después de esa espera (#49, revisión técnica): si mientras tanto cambió la
+    // sesión o salió un guardado más nuevo, esta respuesta no toca la pantalla.
+    if(!stillValid()) return result.ok;
     const liveEl = document.getElementById(seqKey) || statusEl;
     // AUD-01: lo que otra pestaña dejó guardado y se respetó, dicho y visible.
     const conflictNote = conflictNoteFor(result.conflicts);

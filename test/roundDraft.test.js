@@ -354,7 +354,7 @@ test("#49 + #59 · al cambiar de torneo, lo propio de esta pestaña (pronóstico
   const fresh = helper.indexOf("adoptFreshMeta(meta, fresh)");
   const answers = helper.indexOf("window.sessionStorage.removeItem(answerDraftKey());");
   const reset = helper.indexOf("lgResetSession();");
-  const reread = helper.indexOf("myPicks = await lgReadPicks(currentUser.id);");
+  const reread = helper.indexOf("const picks = await lgReadPicks(who);");
   const reglas = helper.indexOf("renderAdminReglas._state = null;");
   assert.ok(fresh !== -1 && fresh < answers && answers < reset && reset < reread, "primero el estado del servidor, después olvidar y releer");
   assert.ok(reglas > fresh, "tampoco «Tus reglas» conserva la foto del torneo anterior (penalización, liguilla)");
@@ -368,7 +368,7 @@ test("#49 + #59 · al cambiar de torneo, lo propio de esta pestaña (pronóstico
 });
 
 test("#49 UX F4 · una pestaña de un torneo que terminó: si el guardado sale raro y la jornada ya no existe, se pone al día y lo dice", () => {
-  const gone = extractFunctionBody(indexSrc, "async function picksRoundGone(round, result)");
+  const gone = extractFunctionBody(indexSrc, "async function picksRoundGone(round, result, stillValid)");
   // Sólo pregunta si el guardado salió raro: un guardado normal no hace consultas de más.
   assert.ok(gone.indexOf("if(!odd) return false;") < gone.indexOf("getMeta("));
   assert.ok(gone.includes('["network_error", "session_changed", "picks_not_loaded"].includes(result.error)'), "sin red no se confunde con un torneo terminado");
@@ -376,7 +376,16 @@ test("#49 UX F4 · una pestaña de un torneo que terminó: si el guardado sale r
   assert.ok(gone.indexOf("await adoptTournamentChange(fresh);") < gone.indexOf("renderApp();"));
   assert.ok(gone.includes("Este torneo ya terminó y empezó uno nuevo.") && gone.includes("ese pronóstico no se guardó"));
   const save = extractFunctionBody(indexSrc, "async function attemptSavePicks(statusEl, round, onSuccess, suppressLoadingAndSuccess, onManualRetry)");
-  assert.ok(save.indexOf("if(await picksRoundGone(round, result)) return false;") < save.indexOf("const liveEl"), "antes de decir «guardado» o «cambió en otra pestaña»");
+  const call = save.indexOf("if(await picksRoundGone(round, result, stillValid)) return false;");
+  assert.ok(call !== -1 && call < save.indexOf("const liveEl"), "antes de decir «guardado» o «cambió en otra pestaña»");
+  // Revisión técnica de 7643659 (P0): tras esa espera, la respuesta puede ser de
+  // otra sesión («Cambiar usuario»): se vuelve a comprobar antes de tocar la pantalla.
+  const recheck = save.indexOf("if(!stillValid()) return result.ok;", call);
+  assert.ok(recheck !== -1 && recheck < save.indexOf("const liveEl"), "se vuelve a comprobar la sesión después de leer la meta");
+  assert.ok(gone.indexOf("if(!stillValid()) return true;") > gone.indexOf("getMeta(") && gone.indexOf("if(!stillValid()) return true;") < gone.indexOf("await adoptTournamentChange(fresh);"), "y antes de reiniciar nada");
+  assert.ok(gone.lastIndexOf("if(!stillValid()) return true;") > gone.indexOf("await adoptTournamentChange(fresh);") && gone.lastIndexOf("if(!stillValid()) return true;") < gone.indexOf("renderApp();"), "y antes de pintar o avisar");
+  const helper = extractFunctionBody(indexSrc, "async function adoptTournamentChange(prefetched)");
+  assert.ok(/const picks = await lgReadPicks\(who\);\s*if\(currentUser && currentUser\.id === who && SLUG === slug && lgGen === gen\) myPicks = picks;/.test(helper), "lo releído no se asigna a otra sesión");
 });
 
 test("#35 · cambiar de usuario: quien entra después en la misma pestaña empieza en blanco", () => {
