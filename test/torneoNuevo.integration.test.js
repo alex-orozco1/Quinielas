@@ -181,6 +181,46 @@ test.describe("P1 · torneo nuevo con el tablero vacío (servidor real)", () => 
     assert.equal((await stored(q2)).pastTournaments.length, 1);
   });
 
+  itest("un fallo de la base a mitad del cierre no deja nada a medias; la misma intención, después, cierra una sola vez", async () => {
+    // El borrado de pronósticos es el último paso antes del COMMIT, después de
+    // escribir la meta y el índice. Un trigger (sólo en la base de prueba y
+    // sólo para esta quiniela) lo hace fallar: todo debe volver atrás.
+    const q = await jugado("tn-mitad");
+    const metaBefore = JSON.stringify(await stored(q));
+    const entryBefore = JSON.stringify(await entryOf(q));
+    const picksBefore = await picksRows(q);
+    assert.ok(picksBefore > 0);
+    const fn = "qa_falla_" + q.slug.replace(/[^a-z0-9]/g, "_");
+    await dbQuery(`CREATE FUNCTION ${fn}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      IF OLD.key LIKE 'quiniela:${q.slug}:picks:%' THEN RAISE EXCEPTION 'fallo simulado a mitad del cierre'; END IF; RETURN OLD; END $$`);
+    await dbQuery(`CREATE TRIGGER ${fn} BEFORE DELETE ON kv FOR EACH ROW EXECUTE FUNCTION ${fn}()`);
+    const id = intentId("mitad");
+    let r;
+    try {
+      r = await terminar(q, "closed", { closeIntentId: id });
+    } finally {
+      await dbQuery(`DROP TRIGGER ${fn} ON kv`);
+      await dbQuery(`DROP FUNCTION ${fn}()`);
+    }
+    assert.ok(r.status >= 500, "el cierre falló: " + r.status + " " + JSON.stringify(r.body));
+    assert.equal(JSON.stringify(await stored(q)), metaBefore, "la meta (tablero, archivo, pagos, reglas) sigue igual");
+    assert.equal(JSON.stringify(await entryOf(q)), entryBefore, "el índice (ciclo, historial, registro del cierre) sigue igual");
+    assert.equal(await picksRows(q), picksBefore, "los pronósticos siguen ahí");
+    // Reintento con la MISMA intención: ahora sí, una sola vez.
+    const c0 = JSON.parse(entryBefore).tournamentScope.editionSeq;
+    const ok = await terminar(q, "closed", { closeIntentId: id });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.notEqual(ok.body.replayed, true, "es el cierre real: el intento fallido no quedó registrado");
+    const again = await terminar(q, "closed", { closeIntentId: id });
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(again.body.replayed, true, "la misma intención responde lo mismo");
+    assert.equal((await entryOf(q)).tournamentScope.editionSeq, c0 + 1, "un solo ciclo nuevo");
+    const st = await stored(q);
+    assert.equal(st.pastTournaments.length, 1, "un solo archivo");
+    assert.deepEqual(st.rounds, []);
+    assert.equal(await picksRows(q), 0);
+  });
+
   itest("si la validación falla, no se borra nada ni se avanza: tabla vieja, incompleta, sin huella o cliente anterior", async () => {
     const q = await jugado("tn-fail");
     const e = await entryOf(q);
