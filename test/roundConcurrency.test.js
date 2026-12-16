@@ -505,9 +505,11 @@ test("UI: el aviso sobrevive al repintado que él mismo provoca", () => {
 test("UI: cerrar el torneo trae el estado nuevo antes de repintar", () => {
   const ui = stripComments(indexSrc);
   const body = blockFrom(ui, "async function finishClose(");
-  assert.ok(body.includes("getMeta({ owner: adminOrOwnerCred() })"),
+  // #49: traer el estado y olvidar lo del torneo anterior vive en adoptTournamentChange.
+  const helper = blockFrom(ui, "async function adoptTournamentChange(");
+  assert.ok(helper.includes("getMeta({ owner: adminOrOwnerCred() })") && helper.indexOf("getMeta({") < helper.indexOf("adoptFreshMeta(meta, fresh)"),
     "el cierre es una escritura del servidor sobre el tablero; la pestaña tiene que enterarse");
-  const fetchAt = body.indexOf("getMeta({");
+  const fetchAt = body.indexOf("await adoptTournamentChange()");
   const renderAt = body.indexOf("renderApp(");
-  assert.ok(fetchAt < renderAt, "primero traer, después pintar");
+  assert.ok(fetchAt !== -1 && fetchAt < renderAt, "primero traer, después pintar");
 });

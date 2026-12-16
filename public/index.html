@@ -2318,6 +2318,56 @@
     const r = await kvGet(currentMetaKey(), creds);
     return r.found ? r.value : null;
   }
+  // #49: el torneo cambió en el servidor (se cerró o empezó uno nuevo, aquí o
+  // en otra pestaña o dispositivo). Lo que esta pestaña tiene del torneo
+  // anterior ya no aplica: se trae la meta (o se usa la que ya se leyó), se
+  // olvidan borradores, la cola de liguilla y el estado guardado de las
+  // pantallas, y se vuelven a leer los pronósticos propios. No guarda nada.
+  async function adoptTournamentChange(prefetched){
+    try{
+      const fresh = prefetched || await getMeta({ owner: adminOrOwnerCred() });
+      if(fresh) adoptFreshMeta(meta, fresh);
+    }catch(e){ console.error("refresh tras cambio de torneo falló", e); }
+    // #35: what was being typed belonged to the tournament that just ended.
+    clearAllRoundDrafts();
+    // Pronósticos, cola y borradores de liguilla, respuestas a medias: nada de
+    // eso se envía ni se muestra en el torneo nuevo (una jornada nueva puede
+    // reutilizar un id); lo propio se vuelve a leer del servidor.
+    try{ window.sessionStorage.removeItem(answerDraftKey()); }catch(e){}
+    lgResetSession();
+    if(currentUser){ try{ myPicks = await lgReadPicks(currentUser.id); }catch(e){ console.error("lectura de pronósticos tras el cambio de torneo falló", e); } }
+    renderAdminRondas._editingId = null;
+    renderAdminRondas._draft = null;
+    renderAdminRondas._org = null;
+    renderAdminRondas._lgForm = null;
+    // «Tus reglas» guarda en memoria lo que mostraba del torneo anterior
+    // (penalización, liguilla, formulario de pregunta): al volver, se lee lo
+    // que el servidor dejó en el torneo nuevo, no esa foto.
+    renderAdminReglas._state = null;
+    allPicksCache = {};
+  }
+  // #49 · una pestaña de un torneo que ya terminó (o de una jornada borrada):
+  // sólo cuando el guardado salió raro —un conflicto, un error que no es de
+  // red, o lo elegido no quedó en el servidor— se pregunta si la jornada sigue
+  // existiendo. Si ya no está, la pantalla se pone al día y lo dice; nada se
+  // reintenta. Un guardado normal no hace ninguna consulta de más.
+  async function picksRoundGone(round, result){
+    const base = (myPicksBase || {})[round.id] || {}, mine = myPicks[round.id] || {};
+    const kept = (round.matches || []).every(x => picksJson(base[x.id]) === picksJson(mine[x.id]));
+    const odd = result.ok ? (!!(result.conflicts && result.conflicts.length) || !kept)
+      : !["network_error", "session_changed", "picks_not_loaded"].includes(result.error);
+    if(!odd) return false;
+    let fresh = null;
+    try{ fresh = await getMeta({ owner: adminOrOwnerCred() }); }catch(e){ return false; }
+    if(!fresh || !Array.isArray(fresh.rounds) || fresh.rounds.some(r => r && r.id === round.id)) return false;
+    const ended = (Array.isArray(fresh.pastTournaments) ? fresh.pastTournaments.length : 0) > (Array.isArray(meta.pastTournaments) ? meta.pastTournaments.length : 0);
+    await adoptTournamentChange(fresh);
+    renderApp();
+    toast(ended
+      ? "Este torneo ya terminó y empezó uno nuevo. Actualizamos la pantalla: ese pronóstico no se guardó."
+      : "Esa jornada ya no existe. Actualizamos la pantalla: ese pronóstico no se guardó.", 7000);
+    return true;
+  }
   // Cached in memory only (never persisted) once the admin/platform owner types
   // their password correctly — attached automatically to writes that need it, so
   // the server can verify each request instead of trusting the browser alone.
@@ -2882,6 +2932,7 @@
       && !!currentUser && currentUser.id === context.participantId
       && SLUG === context.slug;
     if(!contextStillValid) return result.ok; // stale response, or the session/participant changed since — never touch the screen
+    if(await picksRoundGone(round, result)) return false;
     const liveEl = document.getElementById(seqKey) || statusEl;
     // AUD-01: lo que otra pestaña dejó guardado y se respetó, dicho y visible.
     const conflictNote = conflictNoteFor(result.conflicts);
@@ -15267,26 +15318,9 @@
       // HOTFIX-001. Cerrar es una escritura del SERVIDOR sobre el tablero:
       // archiva, lo vacía y avanza su revisión. Sin traer el estado nuevo, esta
       // pestaña seguiría pintando las jornadas archivadas y su siguiente
-      // guardado chocaría contra un tablero que ya no es el que tiene.
-      try{
-        const fresh = await getMeta({ owner: adminOrOwnerCred() });
-        if(fresh) adoptFreshMeta(meta, fresh);
-      }catch(e){ console.error("refresh tras cierre falló", e); }
-      // #35: what was being typed belonged to the tournament that just ended.
-      clearAllRoundDrafts();
-      // Lo propio de esta pestaña del torneo anterior (pronósticos, la cola y
-      // los borradores de liguilla, respuestas a medias) ya no aplica: el
-      // servidor lo reinició. Nada de eso se envía ni se muestra en el torneo
-      // nuevo (una jornada nueva puede reutilizar un id); lo propio se vuelve a
-      // leer del servidor.
-      try{ window.sessionStorage.removeItem(answerDraftKey()); }catch(e){}
-      lgResetSession();
-      try{ myPicks = await lgReadPicks(currentUser.id); }catch(e){ console.error("lectura de pronósticos tras el cierre falló", e); }
-      renderAdminRondas._editingId = null;
-      renderAdminRondas._draft = null;
-      renderAdminRondas._org = null;
-      renderAdminRondas._lgForm = null;
-      allPicksCache = {};
+      // guardado chocaría contra un tablero que ya no es el que tiene. Y lo de
+      // esta pestaña del torneo anterior se olvida (adoptTournamentChange).
+      await adoptTournamentChange();
       // P1: el torneo nuevo empieza en Jornadas, con el tablero vacío y la
       // competencia por confirmar.
       adminSubTab = "rondas";
@@ -15327,17 +15361,35 @@
         const fresh = await getMeta({ owner: adminOrOwnerCred() });
         if(fresh) adoptFreshMeta(meta, fresh);
       }catch(e){ console.error("refresh tras cierre incierto falló", e); }
-      renderAdmin(document.getElementById("qz-main"));
-      toast("No pudimos confirmar si el torneo se cerró. Revisa el estado abajo y verifica.");
+      // Toda la app (la cabecera dice el plan y la jornada de lo que hay ahora)
+      // y la tarjeta para verificar, a la vista y con el foco.
+      renderApp();
+      toast("No pudimos confirmar si el torneo se cerró. Verifícalo en la tarjeta «Un cierre quedó sin confirmar».", 7000);
+      for(let i = 0; i < 30; i++){
+        const card = document.getElementById("qz-close-pending");
+        if(card){
+          scrollBelowHeader(card);
+          const b = card.querySelector("button");
+          if(b) b.focus({ preventScroll: true });
+          return;
+        }
+        await new Promise(res => setTimeout(res, 100));
+      }
     }
 
     function closeFailed(r, kind){
       if(r.error === "stale_tournament_cycle"){
-        // Esta intención ya no aplica: el torneo cambió por otro lado.
+        // Esta intención ya no aplica: el torneo cambió por otro lado. La
+        // pestaña se pone al día entera (como tras cerrar aquí) y lo dice.
         clearCloseIntent();
         invalidatePlan();
-        renderAdmin(document.getElementById("qz-main"));
-        toast("El torneo ya cambió. Actualizamos la pantalla.");
+        (async () => {
+          await adoptTournamentChange();
+          adminSubTab = "rondas";
+          activeTab = "admin";
+          renderApp();
+          toast("Este torneo ya se cerró desde otra pestaña o dispositivo. Actualizamos la pantalla.", 7000);
+        })();
         return;
       }
       clearCloseIntent();

@@ -342,19 +342,41 @@ test("#35 · pasar a «Editar» otra jornada abandona la edición anterior, como
 
 test("#35 · al cerrar el torneo, lo que se estaba escribiendo era del torneo que terminó", () => {
   const body = extractFunctionBody(indexSrc, "async function finishClose(r)");
-  const clear = body.indexOf("clearAllRoundDrafts();");
-  assert.ok(clear !== -1 && clear > body.indexOf("adoptFreshMeta(meta, fresh)") && clear < body.indexOf("renderApp();"));
-  assert.ok(body.includes("renderAdminRondas._editingId = null;") && body.includes("renderAdminRondas._draft = null;"));
+  const helper = extractFunctionBody(indexSrc, "async function adoptTournamentChange(prefetched)");
+  const clear = helper.indexOf("clearAllRoundDrafts();");
+  assert.ok(clear !== -1 && clear > helper.indexOf("adoptFreshMeta(meta, fresh)"));
+  assert.ok(helper.includes("renderAdminRondas._editingId = null;") && helper.includes("renderAdminRondas._draft = null;"));
+  assert.ok(body.indexOf("await adoptTournamentChange();") !== -1 && body.indexOf("await adoptTournamentChange();") < body.indexOf("renderApp();"));
 });
 
-test("#49 + #59 · al terminar el torneo, lo propio de esta pestaña (pronósticos, cola y borradores de liguilla, respuestas a medias) se reinicia y se vuelve a leer", () => {
-  const body = extractFunctionBody(indexSrc, "async function finishClose(r)");
-  const fresh = body.indexOf("adoptFreshMeta(meta, fresh)");
-  const answers = body.indexOf("window.sessionStorage.removeItem(answerDraftKey());");
-  const reset = body.indexOf("lgResetSession();");
-  const reread = body.indexOf("myPicks = await lgReadPicks(currentUser.id);");
-  const paint = body.indexOf("renderApp();");
-  assert.ok(fresh !== -1 && fresh < answers && answers < reset && reset < reread && reread < paint, "antes de pintar el torneo nuevo");
+test("#49 + #59 · al cambiar de torneo, lo propio de esta pestaña (pronósticos, cola y borradores de liguilla, respuestas a medias, «Tus reglas») se reinicia y se vuelve a leer", () => {
+  const helper = extractFunctionBody(indexSrc, "async function adoptTournamentChange(prefetched)");
+  const fresh = helper.indexOf("adoptFreshMeta(meta, fresh)");
+  const answers = helper.indexOf("window.sessionStorage.removeItem(answerDraftKey());");
+  const reset = helper.indexOf("lgResetSession();");
+  const reread = helper.indexOf("myPicks = await lgReadPicks(currentUser.id);");
+  const reglas = helper.indexOf("renderAdminReglas._state = null;");
+  assert.ok(fresh !== -1 && fresh < answers && answers < reset && reset < reread, "primero el estado del servidor, después olvidar y releer");
+  assert.ok(reglas > fresh, "tampoco «Tus reglas» conserva la foto del torneo anterior (penalización, liguilla)");
+  // Lo usan el cierre en esta pestaña y la pestaña que perdió la carrera (#49 UX F2).
+  const close = extractFunctionBody(indexSrc, "async function finishClose(r)");
+  assert.ok(close.indexOf("await adoptTournamentChange();") < close.indexOf("renderApp();"));
+  const failed = extractFunctionBody(indexSrc, "function closeFailed(r, kind)");
+  const stale = failed.slice(failed.indexOf('if(r.error === "stale_tournament_cycle"){'), failed.indexOf("return;", failed.indexOf('if(r.error === "stale_tournament_cycle"){')));
+  assert.ok(stale.indexOf("await adoptTournamentChange();") !== -1 && stale.indexOf("await adoptTournamentChange();") < stale.indexOf("renderApp();"), "la otra pestaña se pone al día entera");
+  assert.ok(stale.includes("Este torneo ya se cerró desde otra pestaña o dispositivo."));
+});
+
+test("#49 UX F4 · una pestaña de un torneo que terminó: si el guardado sale raro y la jornada ya no existe, se pone al día y lo dice", () => {
+  const gone = extractFunctionBody(indexSrc, "async function picksRoundGone(round, result)");
+  // Sólo pregunta si el guardado salió raro: un guardado normal no hace consultas de más.
+  assert.ok(gone.indexOf("if(!odd) return false;") < gone.indexOf("getMeta("));
+  assert.ok(gone.includes('["network_error", "session_changed", "picks_not_loaded"].includes(result.error)'), "sin red no se confunde con un torneo terminado");
+  assert.ok(gone.includes("fresh.rounds.some(r => r && r.id === round.id)) return false;"), "si la jornada sigue, todo igual");
+  assert.ok(gone.indexOf("await adoptTournamentChange(fresh);") < gone.indexOf("renderApp();"));
+  assert.ok(gone.includes("Este torneo ya terminó y empezó uno nuevo.") && gone.includes("ese pronóstico no se guardó"));
+  const save = extractFunctionBody(indexSrc, "async function attemptSavePicks(statusEl, round, onSuccess, suppressLoadingAndSuccess, onManualRetry)");
+  assert.ok(save.indexOf("if(await picksRoundGone(round, result)) return false;") < save.indexOf("const liveEl"), "antes de decir «guardado» o «cambió en otra pestaña»");
 });
 
 test("#35 · cambiar de usuario: quien entra después en la misma pestaña empieza en blanco", () => {

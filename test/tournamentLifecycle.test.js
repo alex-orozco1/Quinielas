@@ -877,7 +877,9 @@ test("FRONTEND: an unknown result never auto-retries — it offers to verify the
   const unknown = stripComments(blockFrom(indexSrc, "function closeUnknown()"));
   assert.ok(!unknown.includes("apiCloseTournament"), "jamás reintenta solo algo destructivo");
   assert.ok(!unknown.includes("clearCloseIntent"), "y conserva la intención para poder verificarla");
-  assert.ok(unknown.includes("invalidatePlan()") && unknown.includes("renderAdmin"), "refresca el estado real primero");
+  assert.ok(unknown.includes("invalidatePlan()") && unknown.includes("renderApp()"), "refresca el estado real primero, en toda la app (#49 UX F1)");
+  assert.ok(unknown.indexOf("adoptFreshMeta(meta, fresh)") < unknown.indexOf("renderApp()"), "con lo que hay en el servidor");
+  assert.ok(/getElementById\("qz-close-pending"\)[\s\S]*scrollBelowHeader\(card\)[\s\S]*focus\(/.test(unknown), "y lleva la vista y el foco a la tarjeta para verificar");
   assert.ok(/toast\(/.test(unknown));
 
   // Verificar manda LA MISMA intención y el MISMO ciclo esperado.
