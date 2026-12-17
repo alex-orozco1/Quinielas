@@ -1135,8 +1135,12 @@ function resolveMetaAuthTier(oldValue, providedOwnerAuth, providedPlatformAuth, 
 // only with the admin password (or the platform), before it exists and after;
 // a PIN or a session, the creator's included, keeps the stored values.
 //
-// A quiniela without creatorId (every one created before this) keeps exactly
-// its old rules. Nobody is inferred to be its creator.
+// A quiniela without creatorId (every one created before this) keeps its old
+// rules for publishing and Ajustes by PIN. Nobody is inferred to be its
+// creator. #49 · opción B: while it has no admin password it has no
+// verifiable owner, so no PIN or session sets that first password, changes
+// name, fee or points, or names, demotes or removes admins; Plataforma sets
+// the password after verifying the organizer.
 const ADMIN_PASSWORD_MIN_LENGTH = 8;
 const ADMIN_PASSWORD_MAX_LENGTH = 200;
 // Liguilla: la configuración de liguilla es una regla del juego más, con la
@@ -1337,14 +1341,21 @@ function mergeProtectedMetaFields(oldValue, newValue, authTier, roundsWrite, opt
   // With a creator, the admin password is never set by a generic write while
   // it does not exist: /api/set-admin-password is the only way, and it asks
   // for the creator's PIN.
-  const canChangeOwnerFields = guarded
-    ? ownerOrPlatform
-    : (ownerOrPlatform || (authTier === "admin-pin" && !storedOwnerPw));
+  // #49 · opción B: una quiniela antigua (sin creatorId) sin contraseña no
+  // tiene dueño verificable. Antes cualquier admin con su PIN o su sesión
+  // creaba esa contraseña y se quedaba con la quiniela (cierre, reglas,
+  // admins). Ahora la PRIMERA la pone sólo Plataforma, tras verificar al
+  // organizador (/api/platform/quinielas/:slug/settings); después, como
+  // siempre, el dueño con su contraseña.
+  const canChangeOwnerFields = ownerOrPlatform;
   // Naming or removing admins: the same as above, except that before the
   // password exists the creator may do it with their PIN or session.
   const canChangeAdminRoles = guarded
     ? (ownerOrPlatform || (!storedOwnerPw && authTier === "admin-pin" && requesterIsCreator))
     : canChangeOwnerFields;
+  // Sin dueño verificable (quiniela antigua sin contraseña) los cambios de
+  // dueño se rechazan diciendo qué falta: la verificación de Plataforma.
+  const ownerUnverified = !guarded && !storedOwnerPw;
   const incomingPw = merged.settings.ownerPassword;
   let ownerPasswordTooShort = false;
   if (canChangeOwnerFields && guarded && typeof incomingPw === "string" && incomingPw && !isHashed(incomingPw)
@@ -1430,10 +1441,11 @@ function mergeProtectedMetaFields(oldValue, newValue, authTier, roundsWrite, opt
   // AUD-04: una quiniela sin creatorId (creada antes de onboarding B) que YA
   // tiene contraseña de administrador también la protege en el servidor, no
   // sólo en la pantalla de Ajustes: un PIN de co-admin no cambia nombre, cuota
-  // ni puntos por API. Nadie se infiere creador. Sin contraseña todavía, un
-  // admin con su PIN sigue pudiendo cambiarlos, como siempre.
+  // ni puntos por API. Nadie se infiere creador.
+  // #49 · opción B: sin contraseña todavía, tampoco (antes un PIN de admin los
+  // cambiaba): no hay dueño verificable hasta que Plataforma lo verifique.
   let ruleFieldsKept = false;
-  if ((guarded || storedOwnerPw) && !ownerOrPlatform) {
+  if (!ownerOrPlatform) {
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     if (!same(merged.groupName, oldValue.groupName)) ruleFieldsKept = true;
     if ("groupName" in oldValue) merged.groupName = oldValue.groupName;
@@ -1554,6 +1566,14 @@ function mergeProtectedMetaFields(oldValue, newValue, authTier, roundsWrite, opt
       }
     });
   }
+  // #49 · opción B: en una quiniela sin dueño verificable, eliminar a un
+  // admin también es administrar roles (si no, un co-admin dejaría fuera a
+  // los demás). Se rechaza la escritura entera, igual que quitarle el admin.
+  // Las quinielas con creador o con contraseña siguen como siempre.
+  if (ownerUnverified && !canChangeAdminRoles) {
+    const keptIds = new Set((Array.isArray(merged.participants) ? merged.participants : []).map((p) => p && String(p.id)));
+    oldParticipants.forEach((o) => { if (o && o.isAdmin && !keptIds.has(String(o.id))) adminRoleChangesRefused += 1; });
+  }
   // Liguilla (D1, D2, D5, D6): candado por torneo, copia de reglas por
   // jornada, publicación con reglas y sin rivales pendientes, y resultados
   // parciales sólo con estado explícito. Antes de sellar la revisión, para
@@ -1577,7 +1597,7 @@ function mergeProtectedMetaFields(oldValue, newValue, authTier, roundsWrite, opt
     adminRoleChangesRefused,
     // Before the password exists, naming admins belongs to the creator alone;
     // after, to the password, as always.
-    adminRoleRefusal: guarded && !storedOwnerPw ? "creator_only" : "owner_password_required",
+    adminRoleRefusal: guarded && !storedOwnerPw ? "creator_only" : (ownerUnverified ? "owner_verification_required" : "owner_password_required"),
     creatorChangesRefused,
     ruleFieldsKept,
     ownerPasswordTooShort,
@@ -2255,6 +2275,7 @@ app.post("/api/kv/:key", async (req, res) => {
           // If the admin password WAS sent but the attempt limit kept it from
           // being checked, say that — not "wrong password".
           if (sendIfCredentialThrottled(req, res)) return;
+          if (metaMerge.adminRoleRefusal === "owner_verification_required") return res.status(403).json({ error: "owner_verification_required" });
           if (metaMerge.adminRoleRefusal !== "creator_only") return res.status(403).json({ error: "owner_password_required" });
           // Onboarding B: before the password exists, only the creator does it.
           return res.status(403).json({ error: "creator_only" });
@@ -3677,12 +3698,15 @@ function sanitizeCloseSummary(body) {
 // sólo existe cuando hay uno solo, así ningún lector puede tomar al primero
 // de un empate como «el» campeón. Los historiales anteriores (sólo
 // `champion`) se quedan como estaban.
+// Sin puntos positivos arriba (todos en cero, o menos por descuentos) nadie
+// sumó: no hay campeón y `noPoints` lo dice; la tabla se guarda igual.
 function championsOf(rows) {
   const list = Array.isArray(rows) ? rows : [];
-  if (!list.length) return { champion: null, champions: [] };
+  if (!list.length) return { champion: null, champions: [], noPoints: false };
   const top = list[0].pts;
+  if (!(top > 0)) return { champion: null, champions: [], noPoints: true };
   const champions = list.filter((r) => r.pts === top).map((r) => ({ name: r.name, pts: r.pts }));
-  return { champion: champions.length === 1 ? { ...champions[0] } : null, champions };
+  return { champion: champions.length === 1 ? { ...champions[0] } : null, champions, noPoints: false };
 }
 
 // ---------- AUD-02 / AUD-05: lo que el Admin leyó, completo ----------
@@ -3953,6 +3977,7 @@ async function finishTournament(req, res, kind) {
         // Un cierre registrado antes de los campeones compartidos sólo tiene
         // `champion`: se responde con él, tal como quedó.
         champions: Array.isArray(recorded.champions) ? recorded.champions : (recorded.champion ? [recorded.champion] : []),
+        noPoints: !!recorded.noPoints,
       });
     }
 
@@ -4025,7 +4050,7 @@ async function finishTournament(req, res, kind) {
     // nunca elige a uno. Interrumpido: la misma tabla, pero NUNCA hay
     // campeón (Product).
     summary = archivedCloseSummary(metaBefore, checked.table);
-    if (interrupted) summary = { standings: summary.standings, champion: null, champions: [] };
+    if (interrupted) summary = { standings: summary.standings, champion: null, champions: [], noPoints: false };
 
     const now = new Date(refMs).toISOString();
     const commercialConfig = (await getRow("commercial_config", client)) || DEFAULT_COMMERCIAL_CONFIG;
@@ -4090,7 +4115,7 @@ async function finishTournament(req, res, kind) {
     const archiveEntry = interrupted
       // NUNCA tabla final ni campeón: es la tabla al momento de interrumpir.
       ? (hasActivity ? { closedAt: now, kind: "interrupted", interruptedAt: now, champion: null, standings: null, interruptedStandings: summary.standings, ...archivedCommon } : null)
-      : { closedAt: now, kind: "closed", champion: summary.champion, champions: summary.champions, standings: summary.standings, ...archivedCommon };
+      : { closedAt: now, kind: "closed", champion: summary.champion, champions: summary.champions, ...(summary.noPoints ? { noPoints: true } : {}), standings: summary.standings, ...archivedCommon };
     if (archiveEntry) meta.pastTournaments.push(archiveEntry);
     meta.rounds = [];
     // DATA-004C — hallazgo del QA adversarial de este mismo ticket. Los fixtures
@@ -4134,6 +4159,7 @@ async function finishTournament(req, res, kind) {
       archivedRounds: archived.length,
       champion: summary.champion,
       champions: summary.champions,
+      noPoints: !!summary.noPoints,
     };
 
     // Both rows, one COMMIT. This is the whole fix: there is no window in
@@ -4154,6 +4180,7 @@ async function finishTournament(req, res, kind) {
       archivedRounds: archived.length,
       champion: summary.champion,
       champions: summary.champions,
+      noPoints: !!summary.noPoints,
     });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});

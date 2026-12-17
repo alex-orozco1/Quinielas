@@ -11,7 +11,7 @@
 // competencia a confirmar + ciclo nuevo. Un interrumpido nunca tiene campeón.
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { itest, setup, teardown, dbQuery, call, kvPath, quiniela, closeWithSnapshot, setLiguillaRules } = require("./helpers/realServer");
+const { itest, setup, teardown, dbQuery, call, kvPath, quiniela, closeWithSnapshot, setLiguillaRules, PLATFORM_PASSWORD } = require("./helpers/realServer");
 
 const own = (q) => ({ "X-Qracks-Auth": q.owner });
 const read = async (q) => (await call("GET", kvPath(q.slug), { headers: own(q) })).body.value;
@@ -606,12 +606,14 @@ test.describe("P1 · torneo nuevo con el tablero vacío (servidor real)", () => 
     assert.equal(again.body.champion, null);
   });
 
-  itest("#49 · empate en cero (nadie acertó): todos comparten; con un ganador claro, uno solo", async () => {
+  itest("#49 · nadie sumó puntos: cierre formal sin campeón y con la tabla; con un ganador claro, uno solo", async () => {
     const q = await empateArriba("tn-empate0", { anaPick: "B", betoPick: "D", resultado: "A" });
     const r = await terminar(q, "closed");
     assert.equal(r.status, 200, JSON.stringify(r.body));
-    assert.deepEqual(r.body.champions.map((c) => [c.name, c.pts]).sort(), [["Ana", 0], ["Beto", 0]]);
-    assert.equal(r.body.champion, null);
+    assert.deepEqual([r.body.champion, r.body.champions, r.body.noPoints], [null, [], true], "sin campeón, ni compartido");
+    const a0 = (await stored(q)).pastTournaments[1];
+    assert.deepEqual([a0.kind, a0.champion, a0.champions, a0.noPoints], ["closed", null, [], true]);
+    assert.deepEqual(a0.standings.map((x) => x.pts), [0, 0], "la tabla se conserva");
     const solo = await empateArriba("tn-solo", { anaPick: "B", betoPick: "A", resultado: "A" });
     const s = await terminar(solo, "closed");
     assert.equal(s.status, 200, JSON.stringify(s.body));
@@ -630,7 +632,7 @@ test.describe("P1 · torneo nuevo con el tablero vacío (servidor real)", () => 
   // #49 · Quiniela antigua sin contraseña de administrador (y sin creador): no
   // hay dueño verificable. Ningún PIN ni sesión de admin cierra ni reinicia;
   // se explica cómo resolverlo. La liguilla la siguen configurando los admins.
-  itest("#49 · sin contraseña de administrador: ningún PIN ni sesión cierra ni reinicia; al crearla, se puede; la liguilla sigue igual", async () => {
+  itest("#49 · sin contraseña de administrador: ningún PIN ni sesión cierra ni reinicia; con la que pone Plataforma, sí; la liguilla sigue igual", async () => {
     const q = await quiniela("tn-legacy", { league: "4350" });
     let st = await stored(q);
     delete st.creatorId;
@@ -664,13 +666,15 @@ test.describe("P1 · torneo nuevo con el tablero vacío (servidor real)", () => 
     // Los admins siguen configurando la liguilla con su PIN, como antes.
     const lg = await setLiguillaRules(q, RULES, { headers: betoPin });
     assert.equal(lg.status, 200, "el co-admin configura la liguilla: " + JSON.stringify(lg.body));
-    // Cómo se resuelve: quien organiza crea la contraseña (en una quiniela
-    // antigua, como siempre, con su PIN de admin) y cierra con ella.
+    // #49 · opción B: un PIN de admin no crea la contraseña de dueño…
     const pw = "dueña-" + Date.now().toString(36);
     const v = await call("GET", kvPath(q.slug), { headers: anaPin });
     const value = v.body.value; value.settings.ownerPassword = pw;
-    const saved = await call("POST", kvPath(q.slug), { headers: anaPin, body: { value } });
-    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    await call("POST", kvPath(q.slug), { headers: anaPin, body: { value } });
+    assert.equal((await stored(q)).settings.ownerPassword, undefined, "un PIN no crea la contraseña de dueño");
+    // …la pone Plataforma tras verificar al organizador, y con ella se cierra.
+    const set = await call("POST", `/api/platform/quinielas/${q.slug}/settings`, { headers: { "X-Qracks-Platform-Auth": PLATFORM_PASSWORD }, body: { ownerPassword: pw } });
+    assert.equal(set.status, 200, JSON.stringify(set.body));
     const still = await closeWithSnapshot(q.slug, betoPin, { expectedCycle: c0, closeIntentId: intentId("pin2"), interrupt: true });
     assert.deepEqual([still.status, still.body.error], [403, "tournament_owner_password_required"], "con contraseña, el PIN sigue sin bastar");
     const ok = await closeWithSnapshot(q.slug, { "X-Qracks-Auth": pw }, { expectedCycle: c0, closeIntentId: intentId("own"), interrupt: false });

@@ -468,13 +468,18 @@ test.describe("fiabilidad: guardado de pronósticos, cierre de torneo, descuento
     assert.equal((await storedMeta(q)).rounds.length, 1);
   });
 
-  itest("AUD-04 c · sin creatorId y sin contraseña: el admin con PIN sigue cambiando las reglas (como antes)", async () => {
+  // #49 · opción B: antes un PIN de admin cambiaba las reglas de una
+  // quiniela antigua sin contraseña. Ahora no hay dueño verificable hasta que
+  // Plataforma lo verifique: el PIN no cambia nombre, cuota ni puntos.
+  itest("AUD-04 c · sin creatorId y sin contraseña: el admin con PIN ya no cambia las reglas (#49, opción B)", async () => {
     const q = await legacyWithPassword("a04c");
     const m = await storedMeta(q);
     delete m.settings.ownerPassword;
     await putMeta(q, m);
+    const before = rulesOf(await storedMeta(q));
     const r = await writeAs(q, pinHeaders(q.beto), changeRules);
     assert.equal(r.status, 200);
-    assert.deepEqual(rulesOf(await storedMeta(q)), { groupName: "Otro nombre", entryFee: 999, points: 7 });
+    assert.equal(r.body.ruleFieldsKept, true, JSON.stringify(r.body));
+    assert.deepEqual(rulesOf(await storedMeta(q)), before);
   });
 });

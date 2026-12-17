@@ -134,7 +134,7 @@
   #quiniela-root .qz-brand-context{ overflow-wrap:anywhere; }
   #quiniela-root :is(.card p, .card li, .card h2, .card h3, .card dd, .card label, .card legend, .card summary, .card blockquote,
     .qz-qcard-text, .qz-qcard-meta, .qz-qcard-close, .qz-bet-q, .qz-wz-callout, .qz-wz-note, .qz-wz-warn, .qz-wz-alert, .qz-wz-line,
-    .qz-sum-qs li, .qz-sum-list li, .qz-sheet-note, .qz-modal-message, .toast){ overflow-wrap:anywhere; }
+    .qz-sum-qs li, .qz-sum-list li, .qz-sheet-note, .qz-modal-message, .toast, .qz-past-t, .qz-past-t td){ overflow-wrap:anywhere; }
   #quiniela-root .card select{ max-width:100%; }
   #quiniela-root th.qz-bet-th{ min-width:140px; max-width:240px; overflow-wrap:anywhere; white-space:normal; }
   #quiniela-root .qz-user-dropdown{ position:relative; flex-shrink:0; }
@@ -144,7 +144,11 @@
     border:1px solid rgba(247,245,236,0.18);
     padding:7px 12px; border-radius:999px; color:var(--chalk);
     font-size:13px; font-weight:700;
+    max-width:min(240px, 48vw);
   }
+  /* Un nombre muy largo (sin espacios) no empuja la cabecera fuera de la pantalla (#49). */
+  #quiniela-root .qz-user-name{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #quiniela-root [data-chip]{ max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:left; }
   #quiniela-root .qz-user-menu{
     position:absolute; right:0; top:calc(100% + 6px); z-index:30;
     background:var(--paper); border-radius:12px; box-shadow:0 12px 28px rgba(0,0,0,0.25);
@@ -2049,7 +2053,8 @@
     close_standings_mismatch: "La tabla no coincide con los puntos guardados, así que no se guardó nada. Vuelve a intentarlo; si se repite, descarga el respaldo y avísanos.",
     close_standings_changed: "Mientras confirmabas venció una jornada y cambiaron los puntos (por ejemplo, un descuento por no pagar). No se guardó nada ni se borró ningún pronóstico: revisa la tabla actualizada y vuelve a intentarlo.",
     tournament_owner_password_required: "Para cerrar el torneo o empezar uno nuevo se necesita la contraseña de administrador. No se cambió nada.",
-    tournament_owner_password_missing: "Esta quiniela todavía no tiene contraseña de administrador, así que nadie puede cerrar el torneo ni empezar uno nuevo sólo con su PIN. Quien organiza la quiniela la crea en Admin → Ajustes → Acceso y después vuelve a intentarlo. No se cambió nada.",
+    tournament_owner_password_missing: "Esta quiniela todavía no tiene un dueño verificado, así que nadie puede cerrar el torneo ni empezar uno nuevo con su PIN. QRACKS tiene que verificar quién la organiza (lo explica Admin → Ajustes). No se cambió nada.",
+    owner_verification_required: "Esta quiniela todavía no tiene un dueño verificado: nadie puede nombrar, quitar ni eliminar admins con su PIN. QRACKS tiene que verificar quién la organiza (lo explica Admin → Ajustes). No se cambió nada.",
     // Onboarding B (quinielas that remember their creator).
     creator_only: "Mientras no haya contraseña de administrador, sólo quien creó la quiniela puede nombrar o quitar admins.",
     creator_protected: "A quien creó la quiniela sólo se le puede quitar, quitar de admin o resetear el PIN con la contraseña de administrador.",
@@ -3233,6 +3238,23 @@
   }
   function needsAdminPasswordToPublish(){
     return !!(meta && meta.creatorId && !meta.ownerPasswordSet);
+  }
+  // #49 · opción B: una quiniela antigua (sin creador registrado) que todavía
+  // no tiene contraseña de administrador no tiene dueño verificado. Ningún
+  // PIN la crea: la pone QRACKS (Plataforma) tras verificar al organizador.
+  function ownerUnverified(){
+    return !!(meta && !meta.creatorId && meta.ownerPasswordSet === false);
+  }
+  // Lo que se dice donde haría falta el dueño. Texto fijo: no se inventa
+  // ningún correo ni teléfono de soporte.
+  function ownerVerificationHtml(id, what){
+    return `
+      <div class="qz-wz-callout" id="${esc(id)}" role="note">
+        <p class="qz-wz-callout-title" style="margin:0 0 6px;font-weight:700;">Esta quiniela todavía no tiene un dueño verificado</p>
+        <p style="margin:0 0 6px;">Se creó antes de que QRACKS registrara a quien la organiza y no tiene contraseña de administrador. Por seguridad, ${esc(what)} no se puede hacer con el PIN de ningún admin.</p>
+        <p style="margin:0 0 6px;">Los admins siguen con lo de todos los días: jornadas, resultados, pagos, participantes y liguilla.</p>
+        <p style="margin:0;"><strong>Cómo resolverlo:</strong> quien organiza la quiniela le pide a QRACKS que verifique que es el organizador. QRACKS configura la contraseña de administrador y se la entrega; con ella se desbloquea todo esto.</p>
+      </div>`;
   }
   // { ok, error, retryAfterSeconds }. The creator's PIN goes in the header,
   // bound to the creator; the new password goes in the body, once.
@@ -7764,7 +7786,7 @@
           <div style="display:flex;align-items:center;gap:8px;">
             ${currentUser.isAdmin ? `<span class="qz-tooltip-wrap${headerShareTooltipVisible ? ' qz-tooltip-active' : ''}" id="qz-header-copy-wrap"><button id="qz-header-copy-link" class="btn btn-ghost btn-sm" title="Compartir esta quiniela" aria-label="Compartir esta quiniela" aria-describedby="qz-header-copy-tooltip" aria-expanded="${headerShareTooltipVisible ? 'true' : 'false'}" style="border-radius:50%;width:34px;height:34px;padding:0;font-size:15px;">🔗</button><span class="qz-tooltip-bubble" id="qz-header-copy-tooltip" role="tooltip">Compartir esta quiniela</span></span>` : ``}
             <div class="qz-user-dropdown">
-              <button class="qz-user-toggle" id="qz-user-toggle">${esc(currentUser.name)} ${currentUser.isAdmin ? "★" : ""} <span>▾</span></button>
+              <button class="qz-user-toggle" id="qz-user-toggle" title="${esc(currentUser.name)}"><span class="qz-user-name">${esc(currentUser.name)}</span> ${currentUser.isAdmin ? "★" : ""} <span>▾</span></button>
               <div class="qz-user-menu" id="qz-user-menu" ${userMenuOpen ? "" : "hidden"}>
                 ${currentUser.isAdmin ? `<button id="qz-menu-copy-link">🔗 Copiar link</button>` : ``}
                 <button id="qz-change-pin">🔑 Cambiar mi PIN</button>
@@ -9184,9 +9206,11 @@
   // #49 · Empate en el primer lugar: todos los que comparten los puntos más
   // altos son campeones, sin desempate (el orden de la lista no es un
   // criterio). La misma regla que el servidor (championsOf).
+  // Sin puntos positivos arriba (todos en cero, o menos por descuentos) nadie
+  // sumó: no hay campeón, se dice «Nadie sumó puntos» y la tabla se guarda.
   function championsOfStandings(rows){
     const list = Array.isArray(rows) ? rows : [];
-    if(!list.length) return [];
+    if(!list.length || !(list[0].pts > 0)) return [];
     return list.filter(r => r && r.pts === list[0].pts);
   }
   // Los campeones de un torneo archivado: los de ahora traen `champions`;
@@ -9218,11 +9242,11 @@
           const tableHtml = (rows, label) => `
                 <details>
                   <summary class="muted" style="cursor:pointer;">${esc(label)}</summary>
-                  <table style="margin-top:6px;">
+                  <table class="qz-past-t" style="margin-top:6px;">
                     <tbody>
                       ${(() => {
                         const tRanks = computeDenseRanks(rows);
-                        return rows.map((s,i) => `<tr><td class="pos ${!interrupted && tRanks[i]===1?'top1':''}">${tRanks[i]}</td><td>${esc(s.name)}</td><td style="text-align:right;font-weight:700;">${esc(s.pts)}</td></tr>`).join("");
+                        return rows.map((s,i) => `<tr><td class="pos ${!interrupted && tRanks[i]===1 && !t.noPoints?'top1':''}">${tRanks[i]}</td><td>${esc(s.name)}</td><td style="text-align:right;font-weight:700;">${esc(s.pts)}</td></tr>`).join("");
                       })()}
                     </tbody>
                   </table>
@@ -9230,14 +9254,16 @@
           const tableBlock = Array.isArray(table) && table.length ? tableHtml(table, interrupted ? "Ver tabla al interrumpir (no es la final)" : "Ver tabla final completa") : "";
           return `
             <div style="padding:10px 0;border-bottom:1px solid var(--line);">
-              <div>
+              <div class="qz-past-t">
                 ${interrupted
                   ? `<strong>Torneo sin cierre formal</strong> <span class="muted">· sin campeón</span>`
                   : (() => {
                     const champs = archivedChampions(t);
-                    if(!champs.length) return `<span class="muted">Sin campeón (no se jugaron jornadas)</span>`;
-                    if(champs.length === 1) return `<strong>🏆 ${esc(champs[0].name)}</strong> <span class="muted">· ${esc(champs[0].pts)} pts</span>`;
-                    return `<strong>🏆 Campeones compartidos: ${esc(joinNames(champs.map(c => c.name)))}</strong> <span class="muted">· empate con ${esc(champs[0].pts)} pts</span>`;
+                    if(!champs.length) return t.noPoints
+                      ? `<strong>Nadie sumó puntos</strong> <span class="muted">· sin campeón</span>`
+                      : `<span class="muted">Sin campeón (no se jugaron jornadas)</span>`;
+                    if(champs.length === 1) return `<strong>🏆 ${esc(champs[0].name)}</strong> <span class="muted">· ${esc(pointsLabel(champs[0].pts))}</span>`;
+                    return `<strong>🏆 Campeones compartidos: ${esc(joinNames(champs.map(c => c.name)))}</strong> <span class="muted">· empate con ${esc(pointsLabel(champs[0].pts))}</span>`;
                   })()}
               </div>
               <div class="muted" style="margin-bottom:6px;">${interrupted ? "Interrumpido" : "Cerrado"} el ${date} · ${esc(rounds.length)} ${rounds.length === 1 ? "jornada publicada" : "jornadas publicadas"}</div>
@@ -11670,6 +11696,15 @@
     // desbloquear, renderAdminOwner lleva a las acciones).
     for(let i = 0; i < 30; i++){
       if(document.getElementById("qz-tournament-actions")){ revealTournamentActions(); return; }
+      // #49 · opción B: sin dueño verificado no hay contraseña que pedir; se
+      // lleva al aviso que explica cómo resolverlo.
+      const verify = document.getElementById("qz-owner-verify-locked");
+      if(verify){
+        scrollBelowHeader(verify);
+        verify.setAttribute("tabindex", "-1");
+        verify.focus({ preventScroll: true });
+        return;
+      }
       const pw = document.getElementById("qz-owner-pw");
       if(pw){
         pw.focus({ preventScroll: true });
@@ -12489,8 +12524,13 @@
     const penalty = meta.paymentPenalty || { enabled: false, startsAtRound: null, pointsPerRound: 1 };
     if(!st.pen) st.pen = penFormFromPenalty(penalty);
     const noPasswordYet = needsAdminPasswordToPublish();
-    const unlocked = ownerUnlocked || !!ownerPasswordCache;
-    const lockLine = noPasswordYet
+    // #49 · opción B: sin dueño verificado, el PIN de un admin no cambia
+    // puntos ni cuota (el servidor tampoco): se ven y se dice por qué.
+    const unverifiedRules = ownerUnverified();
+    const unlocked = (ownerUnlocked || !!ownerPasswordCache) && !unverifiedRules;
+    const lockLine = unverifiedRules
+      ? `<p class="muted qz-tight">🔒 Los puntos y la cuota los cambia el dueño. Esta quiniela todavía no tiene un dueño verificado: lo explica Admin → Ajustes.</p>`
+      : noPasswordYet
       ? `<p class="muted qz-tight">🔒 Los puntos y la cuota se protegen con tu contraseña de administrador. ${isCreator(currentUser) ? "La creas al publicar tu primera jornada o en Ajustes." : "La configura quien creó la quiniela."}</p>`
       : `<p class="muted qz-tight">🔒 Para cambiarlos, desbloquea con tu contraseña de administrador (arriba).</p>`;
     // La sección de preguntas extra y lo que depende de su lista (calificar las
@@ -12537,7 +12577,7 @@
         <section class="card qz-rules-head">
           <h2 class="qz-wz-h2">Tus reglas</h2>
           <p class="muted qz-tight">Puntos, preguntas extra, cuota y penalización. Lo que cambies aquí vale desde ahora.</p>
-          ${!unlocked && !noPasswordYet ? `
+          ${!unlocked && !noPasswordYet && !unverifiedRules ? `
             <div class="qz-unlock">
               <label for="qz-rules-pw">Contraseña de administrador</label>
               <div class="qz-unlock-row">${passwordFieldHtml("qz-rules-pw", `placeholder="Para cambiar puntos y cuota" autocomplete="current-password"`)}<button class="btn btn-primary" id="qz-rules-unlock">Desbloquear</button></div>
@@ -14834,7 +14874,7 @@
             ${sortedParticipants.map(p => `
               <tr data-pid="${esc(p.id)}">
                 <td class="qz-sticky-col qz-name-cell"><input type="text" value="${esc(p.name)}" data-role="rename" title="${esc(p.name)}" aria-label="Nombre" style="border:none;background:transparent;padding:2px;font-weight:600;"></td>
-                <td style="text-align:center;"><input type="checkbox" data-role="admin" ${p.isAdmin?'checked':''}></td>
+                <td style="text-align:center;"><input type="checkbox" data-role="admin" ${p.isAdmin?'checked':''} ${ownerUnverified() ? `disabled title="Hace falta el dueño verificado"` : ``}></td>
                 <td style="text-align:center;"><input type="checkbox" data-role="paid" ${p.paid?'checked':''}></td>
                 <td style="text-align:center;">${p.hasPin ? `<button class="btn btn-ghost btn-sm" data-role="resetpin">🔒 Resetear</button>` : `<span class="muted">Sin PIN</span>`}</td>
                 <td style="text-align:center;"><button class="btn btn-danger btn-sm" data-role="remove">Borrar</button></td>
@@ -14846,7 +14886,9 @@
       </div>
       <p class="muted">${needsAdminPasswordToPublish()
         ? `Mientras no haya contraseña de administrador, sólo ${esc(creatorOfMeta() ? creatorOfMeta().name : "quien creó la quiniela")} (quien creó la quiniela) puede nombrar o quitar admins.`
-        : `Para nombrar o quitar admins se necesita la contraseña de administrador${meta.ownerPasswordSet === false ? " (mientras no exista, basta con ser admin)" : ""}.`}</p>
+        : (ownerUnverified()
+          ? `Para nombrar, quitar o eliminar admins hace falta el dueño verificado. Esta quiniela todavía no lo tiene: QRACKS tiene que verificar quién la organiza (lo explica Admin → Ajustes).`
+          : `Para nombrar o quitar admins se necesita la contraseña de administrador.`)}</p>
       <p class="muted">Si alguien olvida su PIN, dale "Resetear" — la próxima vez que toque su nombre podrá poner uno nuevo.</p>
       <p class="muted">Añadir un nombre no significa que esa persona ya entró: «Sin PIN» quiere decir que todavía no abre el link.</p>
     `;
@@ -15080,21 +15122,28 @@
       return;
     }
     if(!ownerUnlocked){
+      const unverifiedLocked = ownerUnverified();
       body.innerHTML = planCard + `
         <div class="card">
           <div class="eyebrow">Ajustes protegidos</div>
-          <p class="muted">Estos ajustes (nombre del grupo, liga y contraseña) están protegidos. Ingresa la contraseña de administrador.</p>
+          ${unverifiedLocked ? `
+          ${ownerVerificationHtml("qz-owner-verify-locked", "cambiar el nombre, la cuota o los puntos, nombrar o quitar admins, o cerrar o reiniciar el torneo")}
+          <p class="muted">Con tu PIN de admin puedes entrar a lo demás de Ajustes: la liga, la temporada y el respaldo.</p>
+          ` : `
+          <p class="muted">Estos ajustes (nombre del grupo, liga y contraseña) están protegidos. Ingresa la contraseña de administrador. Cerrar o reiniciar el torneo también la pide.</p>
           <div class="field">${passwordFieldHtml("qz-owner-pw", `placeholder="Contraseña de administrador" autocomplete="current-password"`)}</div>
           ${credentialWaitNoticeHtml("qz-owner-wait")}
           <button class="btn btn-primary" id="qz-owner-unlock" style="margin-top:12px;">Entrar</button>
+          `}
           ${currentUser.isAdmin && meta.ownerPasswordSet === false && !meta.creatorId ? `
-            <button class="btn btn-ghost btn-sm" id="qz-owner-pin-recover" style="margin-top:10px;width:100%;">¿Eres admin y no tienes la contraseña? Reautentícate con tu PIN</button>
+            <button class="btn ${unverifiedLocked ? "btn-primary" : "btn-ghost btn-sm"}" id="qz-owner-pin-recover" style="margin-top:10px;width:100%;">Entrar con tu PIN de admin</button>
             ${credentialWaitNoticeHtml("qz-owner-pin-wait")}
           ` : ``}
         </div>
       `;
       const ownerUnlockBtn = document.getElementById("qz-owner-unlock");
       const ownerWaitEl = document.getElementById("qz-owner-wait");
+      if(ownerUnlockBtn){
       mountCredentialWait(ownerWaitEl, "owner", { button: ownerUnlockBtn });
       ownerUnlockBtn.addEventListener("click", async () => {
         if(ownerUnlockBtn.disabled) return;
@@ -15112,6 +15161,7 @@
       });
       enterSubmits("qz-owner-pw", "qz-owner-unlock");
       wirePasswordToggles(ownerUnlockBtn.parentElement);
+      }
       renderSettingsPlan();
       // Recuperación puntual: solo para quien ya es admin de esta quiniela.
       // Vuelve a pedir el PIN (nunca lo guarda en cookies/localStorage) y lo
@@ -15146,11 +15196,14 @@
       }
       return;
     }
+    // #49 · opción B: sin dueño verificado, lo del dueño se ve pero no se edita.
+    const unverified = ownerUnverified();
     body.innerHTML = planCard + `
       <div class="card">
         <div class="section-title"><span class="display" style="font-size:18px;">Configuración general</span></div>
         <div class="eyebrow">Nombre del grupo</div>
-        <div class="field"><input type="text" id="qz-group-name" value="${esc(meta.groupName)}"></div>
+        <div class="field"><input type="text" id="qz-group-name" value="${esc(meta.groupName)}" ${unverified ? `readonly aria-readonly="true" aria-describedby="qz-group-name-note"` : ``}></div>
+        ${unverified ? `<p class="muted qz-tight" id="qz-group-name-note">El nombre lo cambia el dueño cuando QRACKS lo verifique (lo explica «Acceso», abajo).</p>` : ``}
         <p class="muted qz-tight">La cuota, los puntos por acierto, las preguntas extra y la penalización están en <button class="qz-linkbtn" id="qz-go-reglas">Admin → Tus reglas</button>.</p>
         <div class="eyebrow">Liga o competencia (para resultados automáticos)</div>
         <div class="field">
@@ -15171,10 +15224,11 @@
       <div class="card">
         <div class="section-title"><span class="display" style="font-size:18px;">Acceso</span></div>
         <div class="eyebrow">Contraseña de administrador</div>
+        ${unverified ? ownerVerificationHtml("qz-owner-verify", "crear la contraseña de administrador, cambiar el nombre, la cuota o los puntos, nombrar o quitar admins, o cerrar o reiniciar el torneo") : `
         <p class="muted" style="margin-top:0;">Por seguridad, nunca mostramos tu contraseña actual. Para cambiarla, escribe la nueva dos veces; si dejas los dos campos en blanco, no cambia.</p>
         <div class="field"><label for="qz-owner-pw-set">Nueva contraseña</label>${passwordFieldHtml("qz-owner-pw-set", `placeholder="Dejar en blanco para no cambiarla" autocomplete="new-password"`)}</div>
         <div class="field"><label for="qz-owner-pw-set2">Confirmar nueva contraseña</label>${passwordFieldHtml("qz-owner-pw-set2", `autocomplete="new-password"`)}</div>
-        <p class="qz-setpw-error" id="qz-owner-pw-set-error" role="alert" hidden></p>
+        <p class="qz-setpw-error" id="qz-owner-pw-set-error" role="alert" hidden></p>`}
         ${ROUTE === "root" ? `
         <div class="divider"></div>
         <div class="eyebrow">Mover esta quiniela a su propio link</div>
@@ -15190,6 +15244,7 @@
       </div>
       <div class="card" id="qz-tournament-actions">
         <div class="section-title"><span class="display" style="font-size:18px;">Acciones del torneo</span></div>
+        ${unverified ? `<div id="qz-close-needs-password">${ownerVerificationHtml("qz-close-verify", "cerrar el torneo o empezar uno nuevo")}</div>` : ``}
         <div class="eyebrow">Respaldo de esta quiniela</div>
         <p class="muted">Descarga en un archivo los participantes, las jornadas, los resultados, tus reglas y los pronósticos de cada quien. Guárdalo por si acaso.</p>
         <p class="muted qz-backup-note">De las jornadas que siguen abiertas, de los demás sólo se guarda si ya pronosticaron, no qué eligieron: eso se ve cuando cierra la jornada. Si no podemos cargar todo, no se descarga nada y te lo decimos.</p>
@@ -15222,16 +15277,11 @@
         <p class="muted qz-tight"><strong>Los pronósticos de cada quien se borran y no se pueden recuperar.</strong> Antes guardamos la tabla que salía de ellos. Si los quieres, descarga el respaldo de arriba primero.</p>
         <p class="muted" id="qz-new-tournament-note" style="margin-top:4px;"></p>
         <div class="divider"></div>
-        ${meta.ownerPasswordSet === false ? `
-        <div class="card" id="qz-close-needs-password" style="border-color:var(--gold);background:#FFF9EC;margin:0;">
-          <p style="margin:0 0 6px;font-weight:700;">Para cerrar el torneo o empezar uno nuevo hace falta la contraseña de administrador</p>
-          <p class="muted" style="margin:0 0 8px;">Esta quiniela todavía no tiene una. Terminar el torneo borra los pronósticos de todos, así que no basta el PIN de un admin.</p>
-          <p class="muted" style="margin:0 0 10px;"><strong>Cómo resolverlo:</strong> quien organiza la quiniela escribe una contraseña en <strong>Acceso → Contraseña de administrador</strong>, más arriba, y toca «Guardar ajustes». Después vuelve aquí: los botones para cerrar aparecen y piden esa contraseña. Si alguien más ya la creó y no la conoces, pídesela.</p>
-          <button class="btn btn-ghost btn-sm" id="qz-go-owner-pw">Ir a Contraseña de administrador</button>
-        </div>
+        ${unverified ? `
+        <p class="muted" style="margin:0;">Cerrar el torneo o empezar uno nuevo necesita al dueño verificado: lo explica el aviso al principio de esta sección.</p>
         ` : `
         <div class="eyebrow">Cerrar torneo</div>
-        <p class="muted">Cuando el torneo terminó: anuncia al campeón y guarda la tabla final. Si hay empate en el primer lugar, quedan como campeones compartidos. Hace falta al menos un resultado de partidos publicado.</p>
+        <p class="muted">Cuando el torneo terminó: anuncia al campeón y guarda la tabla final. Si hay empate en el primer lugar, quedan como campeones compartidos; si nadie sumó puntos, se cierra sin campeón. Hace falta al menos un resultado de partidos publicado.</p>
         <button class="btn btn-danger" id="qz-close-tournament">Cerrar torneo y empezar uno nuevo</button>
         <div class="divider"></div>
         <div class="eyebrow">Empezar un torneo nuevo sin cierre formal</div>
@@ -15296,7 +15346,9 @@
       btn.disabled = false;
       btn.textContent = originalText;
     });
-    wirePasswordToggles(document.getElementById("qz-owner-pw-set").closest(".card"));
+    // #49 · opción B: sin dueño verificado no hay campos de contraseña.
+    const ownerPwSet = document.getElementById("qz-owner-pw-set");
+    if(ownerPwSet) wirePasswordToggles(ownerPwSet.closest(".card"));
     const goReglas = document.getElementById("qz-go-reglas");
     if(goReglas) goReglas.addEventListener("click", () => { adminSubTab = "reglas"; renderAdmin(document.getElementById("qz-main")); });
     document.getElementById("qz-save-settings").addEventListener("click", async () => {
@@ -15306,10 +15358,11 @@
       const pwErrorEl = document.getElementById("qz-owner-pw-set-error");
       const newPwInput = document.getElementById("qz-owner-pw-set");
       const newPw2Input = document.getElementById("qz-owner-pw-set2");
-      pwErrorEl.hidden = true;
-      [newPwInput, newPw2Input].forEach(i => i.removeAttribute("aria-invalid"));
-      const typedPw = newPwInput.value.trim();
-      const typedPw2 = newPw2Input.value.trim();
+      // #49 · opción B: sin dueño verificado no hay campos de contraseña.
+      if(pwErrorEl) pwErrorEl.hidden = true;
+      [newPwInput, newPw2Input].forEach(i => { if(i) i.removeAttribute("aria-invalid"); });
+      const typedPw = newPwInput ? newPwInput.value.trim() : "";
+      const typedPw2 = newPw2Input ? newPw2Input.value.trim() : "";
       const pwProblem = (typedPw || typedPw2)
         ? (typedPw !== typedPw2 ? { input: newPw2Input, message: "Las contraseñas no coinciden." }
           : (meta.creatorId && typedPw.length < 8 ? { input: newPwInput, message: "Usa al menos 8 caracteres." } : null))
@@ -15323,7 +15376,7 @@
       }
       saveBtn.disabled = true;
       saveBtn.textContent = "Guardando…";
-      meta.groupName = document.getElementById("qz-group-name").value.trim() || meta.groupName;
+      if(!ownerUnverified()) meta.groupName = document.getElementById("qz-group-name").value.trim() || meta.groupName;
       const newOwnerPw = typedPw;
       if(newOwnerPw) meta.settings.ownerPassword = newOwnerPw; // left blank = don't touch it, server keeps the old one
       // Si el guardado no pasa, la competencia de esta pestaña vuelve a la
@@ -15410,7 +15463,8 @@
       const interrupted = r.kind === "interrupted";
       const champs = interrupted ? [] : (Array.isArray(r.champions) && r.champions.length ? r.champions : (r.champion ? [r.champion] : []));
       const who = champs.length === 1 ? ` 🏆 Campeón: ${champs[0].name}.`
-        : champs.length > 1 ? ` 🏆 Campeones compartidos (empate con ${pointsLabel(champs[0].pts)}): ${joinNames(champs.map(c => c.name))}.` : "";
+        : champs.length > 1 ? ` 🏆 Campeones compartidos (empate con ${pointsLabel(champs[0].pts)}): ${joinNames(champs.map(c => c.name))}.`
+        : (!interrupted && r.noPoints ? " Nadie sumó puntos: no hay campeón." : "");
       const done = interrupted ? "El torneo anterior quedó en el historial, sin cierre formal." : `Torneo cerrado.${who}`;
       const noArchive = interrupted && r.archived === false;
       toast(r.replayed
@@ -15530,15 +15584,6 @@
     // handler porque el botón se vuelve a pintar en cada render.
     // Las dos acciones comparten el candado: no se puede cerrar e interrumpir
     // a la vez desde la misma pantalla.
-    // #49: sin contraseña de administrador no se ofrece cerrar; esto lleva al
-    // campo donde se crea.
-    const goOwnerPw = document.getElementById("qz-go-owner-pw");
-    if(goOwnerPw) goOwnerPw.addEventListener("click", () => {
-      const input = document.getElementById("qz-owner-pw-set");
-      if(!input) return;
-      scrollBelowHeader(input);
-      input.focus({ preventScroll: true });
-    });
     [["qz-close-tournament", "closed"], ["qz-interrupt-tournament", "interrupted"]].forEach(([id, kind]) => {
       const btn = document.getElementById(id);
       if(!btn) return;
@@ -15609,7 +15654,9 @@
             ? `🏆 El campeón es ${champions[0].name} con ${pointsLabel(champions[0].pts)}.`
             : `🏆 Empate en el primer lugar con ${pointsLabel(champions[0].pts)}: ${joinNames(champions.map(c => c.name))} son campeones compartidos. No hay desempate: así queda en el historial.`)
             + `\n\nSe guarda en el historial, se archivan las jornadas de este torneo y empieza un torneo nuevo.\n\n`
-          : "Se cierra el torneo (sin jornadas jugadas), se archivan las jornadas y empieza un torneo nuevo.\n\n");
+          : (finalStandings.length
+            ? "Nadie sumó puntos: el torneo se cierra sin campeón. La tabla final queda en el historial, se archivan las jornadas de este torneo y empieza un torneo nuevo.\n\n"
+            : "Se cierra el torneo (sin jornadas jugadas), se archivan las jornadas y empieza un torneo nuevo.\n\n"));
       const confirmMsg = head
         + "El torneo nuevo empieza con el tablero vacío: sin jornadas ni borradores, puntos en cero, nadie marcado como pagado, sin regla de descuentos por no pagar y la liguilla sin configurar. Confirmarás la competencia.\n\n"
         + "Los pronósticos de cada quien se borran y no se pueden recuperar.\n\n"

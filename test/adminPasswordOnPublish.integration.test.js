@@ -415,7 +415,7 @@ test.describe("onboarding B: admin password before publishing (real server)", ()
     assert.ok("roundsRevision" in view.body.value, "as an admin");
   });
 
-  itest("CB-12: a quiniela without creatorId keeps its behaviour (password from PINs, roles, Ajustes by PIN, publishing)", async () => {
+  itest("CB-12 + #49 opción B: a quiniela without creatorId keeps publishing and Ajustes by PIN; its FIRST password, roles and rules need Plataforma", async () => {
     const q = await newQuiniela("legacy");
     await makeLegacy(q);
     // Publishing without a password: as before.
@@ -423,25 +423,27 @@ test.describe("onboarding B: admin password before publishing (real server)", ()
     // An admin opens Ajustes with their PIN while there is no password: as before.
     const v = await call("POST", "/api/verify-owner", { headers: pinHeaders(q.carla), body: { metaKey: q.metaKey, password: "" } });
     assert.deepEqual(v.body, { ok: true });
-    // Any admin names admins and sets the first password through Ajustes: as before.
-    assert.equal((await writeAs(q, q.carla, (m) => { m.participants.find((p) => p.id === q.beto.id).isAdmin = true; })).status, 200);
-    assert.equal((await writeAs(q, q.carla, (m) => { m.settings.ownerPassword = "x"; })).status, 200);
-    assert.deepEqual((await verifyOwner(q, "x")).body, { ok: true }, "no minimum is imposed on existing quinielas");
+    // #49 · opción B: no admin names admins or sets the first password with a PIN.
+    const role = await writeAs(q, q.carla, (m) => { m.participants.find((p) => p.id === q.beto.id).isAdmin = true; });
+    assert.deepEqual([role.status, role.body.error], [403, "owner_verification_required"]);
+    await writeAs(q, q.carla, (m) => { m.settings.ownerPassword = "x"; });
+    assert.equal((await stored(q)).settings.ownerPassword, undefined, "a PIN never creates the owner password");
+    // Plataforma sets it after verifying the organizer; no minimum is imposed on existing quinielas.
+    const set = await call("POST", `/api/platform/quinielas/${q.slug}/settings`, { headers: platformHeaders, body: { ownerPassword: "x" } });
+    assert.equal(set.status, 200, JSON.stringify(set.body));
+    assert.deepEqual((await verifyOwner(q, "x")).body, { ok: true });
     assert.ok(!("creatorId" in (await stored(q))));
   });
 
-  // Registered, not accepted: in a quiniela created before onboarding B the
-  // rules are still protected only by the Ajustes screen. A separate
-  // correction (backlog) closes it without inferring a creator; until then
-  // this test documents the gap instead of passing it as expected behaviour.
-  test("BACKLOG: existing quinielas — an admin PIN still changes name, fee and points by API (separate correction)", {
-    skip: require("./helpers/realServer").SKIP,
-    todo: "corrección separada: proteger nombre, cuota y puntos en el servidor para quinielas sin creatorId",
-  }, async () => {
+  // Antes registrado como BACKLOG (todo): ahora es el comportamiento esperado
+  // (#49 · opción B). Sin dueño verificable, un PIN de admin no cambia nombre,
+  // cuota ni puntos por API; con contraseña, tampoco (AUD-04).
+  itest("#49 · opción B: in an existing quiniela an admin PIN no longer changes name, fee or points by API", async () => {
     const q = await newQuiniela("legacy-gap");
     await makeLegacy(q);
     const original = rules(await stored(q));
-    await writeAs(q, q.carla, changeRules);
-    assert.deepEqual(rules(await stored(q)), original, "the desired behaviour; today it fails");
+    const w = await writeAs(q, q.carla, changeRules);
+    assert.equal(w.body.ruleFieldsKept, true, JSON.stringify(w.body));
+    assert.deepEqual(rules(await stored(q)), original);
   });
 });
