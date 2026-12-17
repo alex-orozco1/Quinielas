@@ -2324,10 +2324,17 @@
   // olvidan borradores, la cola de liguilla y el estado guardado de las
   // pantallas, y se vuelven a leer los pronósticos propios. No guarda nada.
   async function adoptTournamentChange(prefetched){
+    // Todo esto es de quien lo empezó: si en una espera cambió la sesión
+    // («Cambiar usuario»), la quiniela o la sesión de liguilla, se deja de
+    // inmediato y no se toca nada de quien está ahora (revisión técnica de c430f08).
+    const who = currentUser ? currentUser.id : null, slug = SLUG, gen0 = lgGen;
+    const same = (g) => (currentUser ? currentUser.id : null) === who && SLUG === slug && lgGen === g;
     try{
       const fresh = prefetched || await getMeta({ owner: adminOrOwnerCred() });
+      if(!same(gen0)) return false;
       if(fresh) adoptFreshMeta(meta, fresh);
     }catch(e){ console.error("refresh tras cambio de torneo falló", e); }
+    if(!same(gen0)) return false;
     // #35: what was being typed belonged to the tournament that just ended.
     clearAllRoundDrafts();
     // Pronósticos, cola y borradores de liguilla, respuestas a medias: nada de
@@ -2335,15 +2342,6 @@
     // reutilizar un id); lo propio se vuelve a leer del servidor.
     try{ window.sessionStorage.removeItem(answerDraftKey()); }catch(e){}
     lgResetSession();
-    // Lo releído es de quien lo pidió: si mientras tanto cambió la sesión
-    // («Cambiar usuario») o la quiniela, no se asigna a nadie más.
-    if(currentUser){
-      const who = currentUser.id, slug = SLUG, gen = lgGen;
-      try{
-        const picks = await lgReadPicks(who);
-        if(currentUser && currentUser.id === who && SLUG === slug && lgGen === gen) myPicks = picks;
-      }catch(e){ console.error("lectura de pronósticos tras el cambio de torneo falló", e); }
-    }
     renderAdminRondas._editingId = null;
     renderAdminRondas._draft = null;
     renderAdminRondas._org = null;
@@ -2353,15 +2351,30 @@
     // que el servidor dejó en el torneo nuevo, no esa foto.
     renderAdminReglas._state = null;
     allPicksCache = {};
+    // Lo último, y lo único después de la espera: lo releído es de quien lo
+    // pidió; si mientras tanto cambió la sesión, no se asigna a nadie más.
+    const gen = lgGen;
+    if(currentUser){
+      try{
+        const picks = await lgReadPicks(who);
+        if(same(gen)) myPicks = picks;
+      }catch(e){ console.error("lectura de pronósticos tras el cambio de torneo falló", e); }
+    }
+    // true: terminó en la misma sesión que lo empezó; quien llama puede pintar
+    // y avisar. false: la sesión cambió por el camino y no se pinta nada.
+    return same(gen);
   }
   // #49 · una pestaña de un torneo que ya terminó (o de una jornada borrada):
   // sólo cuando el guardado salió raro —un conflicto, un error que no es de
   // red, o lo elegido no quedó en el servidor— se pregunta si la jornada sigue
   // existiendo. Si ya no está, la pantalla se pone al día y lo dice; nada se
   // reintenta. Un guardado normal no hace ninguna consulta de más.
-  // `stillValid`: la misma comprobación de attemptSavePicks (participante,
-  // quiniela y que no haya un guardado más nuevo). Se repite después de cada
-  // espera: si dejó de valer, no se toca nada y se devuelve true (nada que pintar).
+  // `stillValid(gen)`: la misma comprobación de attemptSavePicks (participante,
+  // quiniela, sesión de esta pestaña y que no haya un guardado más nuevo). Se
+  // repite después de cada espera: si dejó de valer, no se toca nada y se
+  // devuelve true (nada que pintar). Tras adoptTournamentChange, que reinicia
+  // la sesión de liguilla ella misma, la sesión vale si esa función terminó en
+  // la misma sesión (devuelve true) y no hubo otro reinicio después.
   async function picksRoundGone(round, result, stillValid){
     const base = (myPicksBase || {})[round.id] || {}, mine = myPicks[round.id] || {};
     const kept = (round.matches || []).every(x => picksJson(base[x.id]) === picksJson(mine[x.id]));
@@ -2373,8 +2386,8 @@
     if(!stillValid()) return true;   // cambió la sesión o hay un guardado más nuevo: nada de esto es suyo
     if(!fresh || !Array.isArray(fresh.rounds) || fresh.rounds.some(r => r && r.id === round.id)) return false;
     const ended = (Array.isArray(fresh.pastTournaments) ? fresh.pastTournaments.length : 0) > (Array.isArray(meta.pastTournaments) ? meta.pastTournaments.length : 0);
-    await adoptTournamentChange(fresh);
-    if(!stillValid()) return true;
+    if(!(await adoptTournamentChange(fresh))) return true;
+    if(!stillValid(lgGen)) return true;
     renderApp();
     toast(ended
       ? "Este torneo ya terminó y empezó uno nuevo. Actualizamos la pantalla: ese pronóstico no se guardó."
@@ -2935,15 +2948,18 @@
   async function attemptSavePicks(statusEl, round, onSuccess, suppressLoadingAndSuccess, onManualRetry){
     const seqKey = statusEl.id;
     const mySeq = (saveSequence[seqKey] = (saveSequence[seqKey] || 0) + 1);
-    const context = { participantId: currentUser.id, slug: SLUG, roundId: round.id, seqKey };
+    const context = { participantId: currentUser.id, slug: SLUG, roundId: round.id, seqKey, gen: lgGen };
     // Quien tocó «Reintentar» (dentro de la línea) no pierde el foco al
     // repintarla.
     const hadFocus = !!(document.activeElement && statusEl.contains(document.activeElement));
     if(!suppressLoadingAndSuccess) statusEl.innerHTML = `<span class="muted">Guardando…</span>`;
     const result = await setPicksWithError(context.participantId, myPicks);
-    const stillValid = () => saveSequence[seqKey] === mySeq
+    // #49 · revisión UX de c430f08 (N3): también la sesión. «Cambiar usuario»
+    // reinicia la sesión aunque vuelva a entrar la misma persona; lo que
+    // responde tarde a la sesión anterior no se pinta en la nueva.
+    const stillValid = (gen = context.gen) => saveSequence[seqKey] === mySeq
       && !!currentUser && currentUser.id === context.participantId
-      && SLUG === context.slug;
+      && SLUG === context.slug && lgGen === gen;
     if(!stillValid()) return result.ok; // stale response, or the session/participant changed since — never touch the screen
     if(await picksRoundGone(round, result, stillValid)) return false;
     // Otra vez después de esa espera (#49, revisión técnica): si mientras tanto cambió la
@@ -15341,7 +15357,9 @@
       // pestaña seguiría pintando las jornadas archivadas y su siguiente
       // guardado chocaría contra un tablero que ya no es el que tiene. Y lo de
       // esta pestaña del torneo anterior se olvida (adoptTournamentChange).
-      await adoptTournamentChange();
+      // Si mientras tanto alguien usó «Cambiar usuario», su pantalla no se
+      // lleva a Admin ni recibe este aviso.
+      if(!(await adoptTournamentChange())) return;
       // P1: el torneo nuevo empieza en Jornadas, con el tablero vacío y la
       // competencia por confirmar.
       adminSubTab = "rondas";
@@ -15405,7 +15423,7 @@
         clearCloseIntent();
         invalidatePlan();
         (async () => {
-          await adoptTournamentChange();
+          if(!(await adoptTournamentChange())) return;
           adminSubTab = "rondas";
           activeTab = "admin";
           renderApp();
