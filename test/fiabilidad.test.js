@@ -92,6 +92,45 @@ test("AUD-01 · navegador: un guardado a la vez, con su base; una lectura fallid
   assert.ok(vote.includes("Todavía no puedes elegir: primero carga tus pronósticos guardados."));
 });
 
+test("#49 · una lectura de pronósticos que vuelve después de «Cambiar usuario» no se adopta como base de nadie (revisión técnica de 6833898)", async () => {
+  const src = fn("async function lgReadPicks(pid)");
+  const run = (scope) => new Function("scope", `with(scope){ ${src}; return lgReadPicks; }`)(scope);
+  const make = () => {
+    const calls = [];
+    let release;
+    const scope = {
+      lgSeq: 0, lgGen: 1, SLUG: "q1", currentUser: { id: "beto" }, myPicks: { ana: true }, lgRefreshed: {},
+      getPicks: () => new Promise((r) => { release = r; }),
+      adoptPicksBase: (pid, doc) => calls.push(["adopt", pid, doc]),
+      failPicksBase: (pid) => calls.push(["fail", pid]),
+      lgMergeServer: () => calls.push(["merge"]),
+    };
+    return { scope, calls, release: (v) => release(v) };
+  };
+  // Normal: la misma sesión adopta lo leído.
+  const ok = make();
+  const p0 = run(ok.scope)("beto");
+  ok.release({ r1: { m1: "A" } });
+  assert.deepEqual(await p0, { r1: { m1: "A" } });
+  assert.deepEqual(ok.calls, [["adopt", "beto", { r1: { m1: "A" } }]]);
+  // Mientras la lectura estaba en camino entró Ana: ni base, ni «falló», ni sus pronósticos.
+  for (const change of [
+    (s) => { s.currentUser = { id: "ana" }; s.lgGen = 2; },
+    (s) => { s.currentUser = null; },
+    (s) => { s.SLUG = "otra"; },
+    (s) => { s.lgGen = 2; },
+  ]) {
+    for (const value of [{ r1: { m1: "SECRETO-DE-BETO" } }, null]) {
+      const t = make();
+      const p = run(t.scope)("beto");
+      change(t.scope);
+      t.release(value);
+      assert.deepEqual(await p, { ana: true }, "devuelve lo vigente sin tocarlo");
+      assert.deepEqual(t.calls, [], "no adopta ni marca como fallida una lectura ajena");
+    }
+  }
+});
+
 test("AUD-01 · «Pronóstico guardado» sólo tras la respuesta del servidor; error y pendiente quedan escritos", () => {
   const save = fn("async function attemptSavePicks(statusEl, round, onSuccess, suppressLoadingAndSuccess, onManualRetry)");
   const okBranch = save.slice(save.indexOf("if(result.ok){"), save.indexOf('}else if(result.error === "round_locked"){'));

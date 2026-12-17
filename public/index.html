@@ -9584,7 +9584,12 @@
   // una relectura más nueva (por una respuesta tardía), manda esa.
   async function lgReadPicks(pid){
     const since = ++lgSeq;
+    const slug = SLUG, gen = lgGen;
     const read = await getPicks(pid, { strict: true });
+    // #49: si mientras tanto cambió la sesión («Cambiar usuario»), la quiniela
+    // o empezó otro torneo, esta lectura ya no es de nadie: no se adopta como
+    // base ni se marca como fallida, y se devuelve lo vigente sin tocarlo.
+    if(!(currentUser && currentUser.id === pid && SLUG === slug && lgGen === gen)) return myPicks;
     // AUD-01: una lectura fallida no es «no hay nada». La pantalla lo dice y
     // no se guarda nada hasta leerlos (myPicksBase null).
     if(read === null){ failPicksBase(pid); return {}; }
