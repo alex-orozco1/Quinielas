@@ -89,7 +89,9 @@ test("SERVER: set-pin runs decideFirstPin under the lock and refuses with 403", 
   const decideIdx = body.indexOf("adminPinClaim.decideFirstPin(");
   const writeIdx = body.indexOf("participant.pin = hashUnlessUnchanged(newPin, participant.pin);");
   assert.ok(lockIdx !== -1 && lockIdx < decideIdx && decideIdx < writeIdx, "decide on the locked row, before writing");
-  assert.ok(body.includes("res.status(403).json({ error: firstPin.error })"));
+  assert.ok(body.includes("res.status(403).json({ error: ownerUnverifiedSeat ? \"owner_verification_required\" : firstPin.error })"));
+  // #49 · opción B: sin dueño verificado, el PIN de otro admin no autoriza el primer PIN de un admin.
+  assert.ok(body.includes("(!ownerUnverifiedSeat && isAdminClaimAuthorized(req, claimSlug, value))"));
   assert.ok(body.includes("hasValidAdminSetupClaim(req, claimSlug, participant.id)"));
   assert.ok(body.includes("isAdminClaimAuthorized(req, claimSlug, value)"));
   const claim = serverSrc.slice(serverSrc.indexOf("function isAdminClaimAuthorized("), serverSrc.indexOf('app.post("/api/set-pin"'));

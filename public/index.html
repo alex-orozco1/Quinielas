@@ -2054,7 +2054,7 @@
     close_standings_changed: "Mientras confirmabas venció una jornada y cambiaron los puntos (por ejemplo, un descuento por no pagar). No se guardó nada ni se borró ningún pronóstico: revisa la tabla actualizada y vuelve a intentarlo.",
     tournament_owner_password_required: "Para cerrar el torneo o empezar uno nuevo se necesita la contraseña de administrador. No se cambió nada.",
     tournament_owner_password_missing: "Esta quiniela todavía no tiene un dueño verificado, así que nadie puede cerrar el torneo ni empezar uno nuevo con su PIN. QRACKS tiene que verificar quién la organiza (lo explica Admin → Ajustes). No se cambió nada.",
-    owner_verification_required: "Esta quiniela todavía no tiene un dueño verificado: nadie puede nombrar, quitar ni eliminar admins con su PIN. QRACKS tiene que verificar quién la organiza (lo explica Admin → Ajustes). No se cambió nada.",
+    owner_verification_required: "Esta quiniela todavía no tiene un dueño verificado: nadie puede nombrar, quitar ni eliminar admins, ni resetear o poner el PIN de un admin, con su PIN. QRACKS tiene que verificar quién la organiza (lo explica Admin → Ajustes). No se cambió nada.",
     // Onboarding B (quinielas that remember their creator).
     creator_only: "Mientras no haya contraseña de administrador, sólo quien creó la quiniela puede nombrar o quitar admins.",
     creator_protected: "A quien creó la quiniela sólo se le puede quitar, quitar de admin o resetear el PIN con la contraseña de administrador.",
@@ -11677,7 +11677,9 @@
     return `
       <div class="card" id="qz-tournament-ended" style="border-color:var(--gold);background:#FFF9EC;">
         <p style="margin:0 0 6px;font-weight:700;">Este torneo terminó</p>
-        <p class="muted" style="margin:0 0 10px;">Para jugar el siguiente, ciérralo o empieza uno nuevo desde Ajustes, con la contraseña de administrador. El torneo nuevo empieza con el tablero vacío; lo de este queda en el historial.</p>
+        <p class="muted" style="margin:0 0 10px;">${ownerUnverified()
+          ? "Para jugar el siguiente hay que cerrarlo o empezar uno nuevo, y en esta quiniela eso necesita al dueño verificado: lo explica Ajustes."
+          : "Para jugar el siguiente, ciérralo o empieza uno nuevo desde Ajustes, con la contraseña de administrador."} El torneo nuevo empieza con el tablero vacío; lo de este queda en el historial.</p>
         <button class="btn btn-gold btn-sm" data-start-new-tournament>Ir a las acciones del torneo</button>
       </div>
     `;
@@ -12611,7 +12613,7 @@
               <button class="btn btn-primary" id="qz-r-fee-save">Guardar cuota</button>
             ` : `
               <p class="qz-wz-value">${fee > 0 ? `Cuota: $${esc(fee)} MXN` : "Sin cuota"}</p>
-              ${lockLine}`}
+              ${unverifiedRules ? `` : lockLine}`}
             <div class="qz-infobox">
               <strong>¿Dónde marcas «Pagó»?</strong>
               <p>En Admin → Participantes, junto al nombre de cada quien. En la Tabla todos verán ✅ o ❌.</p>
@@ -14876,7 +14878,7 @@
                 <td class="qz-sticky-col qz-name-cell"><input type="text" value="${esc(p.name)}" data-role="rename" title="${esc(p.name)}" aria-label="Nombre" style="border:none;background:transparent;padding:2px;font-weight:600;"></td>
                 <td style="text-align:center;"><input type="checkbox" data-role="admin" ${p.isAdmin?'checked':''} ${ownerUnverified() ? `disabled title="Hace falta el dueño verificado"` : ``}></td>
                 <td style="text-align:center;"><input type="checkbox" data-role="paid" ${p.paid?'checked':''}></td>
-                <td style="text-align:center;">${p.hasPin ? `<button class="btn btn-ghost btn-sm" data-role="resetpin">🔒 Resetear</button>` : `<span class="muted">Sin PIN</span>`}</td>
+                <td style="text-align:center;">${p.hasPin ? `<button class="btn btn-ghost btn-sm" data-role="resetpin" ${p.isAdmin && ownerUnverified() ? `disabled title="Hace falta el dueño verificado"` : ``}>🔒 Resetear</button>` : `<span class="muted">Sin PIN</span>`}</td>
                 <td style="text-align:center;"><button class="btn btn-danger btn-sm" data-role="remove">Borrar</button></td>
               </tr>
             `).join("")}
@@ -14887,7 +14889,7 @@
       <p class="muted">${needsAdminPasswordToPublish()
         ? `Mientras no haya contraseña de administrador, sólo ${esc(creatorOfMeta() ? creatorOfMeta().name : "quien creó la quiniela")} (quien creó la quiniela) puede nombrar o quitar admins.`
         : (ownerUnverified()
-          ? `Para nombrar, quitar o eliminar admins hace falta el dueño verificado. Esta quiniela todavía no lo tiene: QRACKS tiene que verificar quién la organiza (lo explica Admin → Ajustes).`
+          ? `Para nombrar, quitar o eliminar admins, o resetear el PIN de un admin, hace falta el dueño verificado. Esta quiniela todavía no lo tiene: QRACKS tiene que verificar quién la organiza (lo explica Admin → Ajustes).`
           : `Para nombrar o quitar admins se necesita la contraseña de administrador.`)}</p>
       <p class="muted">Si alguien olvida su PIN, dale "Resetear" — la próxima vez que toque su nombre podrá poner uno nuevo.</p>
       <p class="muted">Añadir un nombre no significa que esa persona ya entró: «Sin PIN» quiere decir que todavía no abre el link.</p>
@@ -15187,7 +15189,14 @@
           const ok = await verifyOwnerPassword("");
           if(ok){
             ownerUnlocked = true;
+            const goingToActions = !!renderAdminOwner._goActions;
             renderAdminOwner(body);
+            // #49 (UX N15): lo que se acaba de abrir, a la vista y con el foco.
+            if(!goingToActions){
+              const nameInput = document.getElementById("qz-group-name");
+              const first = nameInput && nameInput.closest(".card") ? nameInput.closest(".card").querySelector(".section-title") : null;
+              if(first){ first.setAttribute("tabindex", "-1"); scrollBelowHeader(first); first.focus({ preventScroll: true }); }
+            }
             toast("✅ Acceso recuperado con tu PIN.");
           } else {
             toast("Esta quiniela ya tiene una contraseña de administrador configurada — pídesela a quien la tenga.");

@@ -335,12 +335,16 @@ test.describe("onboarding B: admin password before publishing (real server)", ()
       assert.deepEqual([r.status, r.body.error], [403, "admin_claim_required"], who);
     }
     assert.equal((await stored(q)).participants.find((p) => p.id === q.ana.id).pin, null, "the seat is still hers");
-    // Legacy: the same situation is unchanged — another admin's PIN still works.
+    // Legacy (#49 · opción B): sin dueño verificado, un co-admin tampoco
+    // resetea el PIN de otro admin ni le pone el primero con su PIN.
     const legacy = await newQuiniela("creator-pin-legacy");
     await makeLegacy(legacy);
-    assert.equal((await writeAs(legacy, legacy.carla, (m) => { m.participants.find((p) => p.id === legacy.ana.id).pin = null; })).status, 200, "legacy: a co-admin may reset another admin");
+    const reset = await writeAs(legacy, legacy.carla, (m) => { m.participants.find((p) => p.id === legacy.ana.id).pin = null; });
+    assert.deepEqual([reset.status, reset.body.error], [403, "owner_verification_required"], "legacy: a co-admin no longer resets another admin");
+    assert.equal((await writeAsPlatform(legacy, (m) => { m.participants.find((p) => p.id === legacy.ana.id).pin = null; })).status, 200, "the platform can");
     const l = await call("POST", "/api/set-pin", { headers: { "X-Qracks-Auth": legacy.carla.pin }, body: { metaKey: legacy.metaKey, participantId: legacy.ana.id, newPin: "6666" } });
-    assert.equal(l.status, 200, "legacy unchanged");
+    assert.deepEqual([l.status, l.body.error], [403, "owner_verification_required"], "nor claims her seat");
+    assert.equal((await stored(legacy)).participants.find((p) => p.id === legacy.ana.id).pin, null);
   });
 
   itest("CB-7/CB-8: after the password, a co-admin still cannot touch the creator; the admin password can", async () => {

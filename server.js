@@ -1521,6 +1521,13 @@ function mergeProtectedMetaFields(oldValue, newValue, authTier, roundsWrite, opt
   if (Array.isArray(merged.participants)) {
     merged.participants.forEach((p) => {
       const old = oldById[p.id];
+      // #49 · opción B: sin dueño verificado, resetear o cambiar el PIN de un
+      // admin por una escritura de la meta es apropiarse de su asiento (se
+      // le pone uno nuevo y se le deja fuera). Las lecturas nunca traen el
+      // PIN, así que un `pin` en la escritura siempre es un cambio pedido.
+      if (ownerUnverified && !canChangeAdminRoles && old && old.isAdmin && "pin" in p && p.pin !== old.pin) {
+        adminRoleChangesRefused += 1;
+      }
       if (!("pin" in p)) {
         if (old && "pin" in old && old.pin) {
           p.pin = isHashed(old.pin) ? old.pin : hashPassword(old.pin);
@@ -3008,17 +3015,21 @@ app.post("/api/set-pin", rateLimit("verify-pin"), async (req, res) => {
       // Onboarding B: the creator's first PIN is never authorized by another
       // admin's PIN or session — only by the setup claim or the admin password.
       const isCreatorSeat = creatorIdOf(value) === participant.id;
+      // #49 · opción B: en una quiniela antigua sin dueño verificado, el PIN
+      // de OTRO admin no autoriza el primer PIN de un admin (sería quedarse
+      // con su asiento). Lo resuelve la contraseña que pone Plataforma.
+      const ownerUnverifiedSeat = !creatorIdOf(value) && !hasOwnerPassword(value);
       const firstPin = adminPinClaim.decideFirstPin({
         participant,
         hasValidSetupClaim: !participant.pin && hasValidAdminSetupClaim(req, claimSlug, participant.id),
         isAdminOrOwner: !participant.pin && participant.isAdmin && (isCreatorSeat
           ? headerIsOwnerPassword(req, claimSlug, value)
-          : isAdminClaimAuthorized(req, claimSlug, value))
+          : (!ownerUnverifiedSeat && isAdminClaimAuthorized(req, claimSlug, value)))
       });
       if (!firstPin.ok) {
         await client.query("ROLLBACK");
         if (sendIfCredentialThrottled(req, res)) return;
-        return res.status(403).json({ error: firstPin.error });
+        return res.status(403).json({ error: ownerUnverifiedSeat ? "owner_verification_required" : firstPin.error });
       }
       const claimingAdmin = !participant.pin && !!participant.isAdmin;
       // MON-002B QA fix: the snapshot is taken BEFORE the change so the

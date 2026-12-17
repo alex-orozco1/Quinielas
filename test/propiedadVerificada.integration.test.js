@@ -105,6 +105,35 @@ test.describe("#49 · propiedad verificada en quinielas antiguas (servidor real)
     assert.equal(st.participants.some((p) => p.id === "p_nuevoadmin"), false);
   });
 
+  itest("P1 (revisión técnica de 06cc64c) · un co-admin no resetea el PIN de otro admin ni le pone el primero; resetear a un participante sí", async () => {
+    const q = await antigua("pv-pin");
+    // 1) Resetear el PIN de Ana (admin) por una escritura de la meta.
+    const reset = await writeAs(q, { headers: pin(q.beto) }, (m) => { m.participants.find((p) => p.id === q.ana.id).pin = null; });
+    assert.deepEqual([reset.status, reset.body.error], [403, "owner_verification_required"], JSON.stringify(reset.body));
+    for (const auth of [{ browser: q.betoPhone }]) {
+      const r = await writeAs(q, auth, (m) => { m.participants.find((p) => p.id === q.ana.id).pin = null; });
+      assert.deepEqual([r.status, r.body.error], [403, "owner_verification_required"], "por sesión: " + JSON.stringify(r.body));
+    }
+    const anaStill = await call("POST", "/api/verify-pin", { headers: pin(q.ana), body: { metaKey: q.metaKey, participantId: q.ana.id, pin: q.ana.pin } });
+    assert.deepEqual([anaStill.status, anaStill.body.ok], [200, true], "el PIN de Ana sigue valiendo: " + JSON.stringify(anaStill.body));
+    // 2) Un admin que ya no tiene PIN (p. ej. reseteado antes): el PIN de otro admin no autoriza ponerle el primero.
+    const st = await stored(q);
+    st.participants.find((p) => p.id === q.ana.id).pin = null;
+    await dbQuery("UPDATE kv SET value = $2 WHERE key = $1", [q.metaKey, JSON.stringify(st)]);
+    for (const headers of [{ "X-Qracks-Auth": q.beto.pin }, pin(q.beto)]) {
+      const claim = await call("POST", "/api/set-pin", { headers, body: { metaKey: q.metaKey, participantId: q.ana.id, newPin: "9999" } });
+      assert.equal(claim.status, 403, JSON.stringify(claim.body));
+    }
+    assert.equal((await stored(q)).participants.find((p) => p.id === q.ana.id).pin, null, "nadie se quedó con el asiento de Ana");
+    // 3) Lo operativo: resetear el PIN de un participante que no es admin sigue igual.
+    const st2 = await stored(q);
+    st2.participants.push({ id: "p_jug", name: "Jugador", isAdmin: false, paid: false, pin: "1234" });
+    await dbQuery("UPDATE kv SET value = $2 WHERE key = $1", [q.metaKey, JSON.stringify(st2)]);
+    const rj = await writeAs(q, { headers: pin(q.beto) }, (m) => { m.participants.find((p) => p.id === "p_jug").pin = null; });
+    assert.equal(rj.status, 200, JSON.stringify(rj.body));
+    assert.equal((await stored(q)).participants.find((p) => p.id === "p_jug").pin, null);
+  });
+
   itest("lo operativo sigue con el PIN de un admin: liguilla, jornadas, resultados, pagos y participantes", async () => {
     const q = await antigua("pv-oper");
     const lg = await setLiguillaRules(q, RULES, { headers: pin(q.beto) });

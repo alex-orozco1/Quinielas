@@ -97,6 +97,7 @@ test("#49 · opción B: sin dueño verificado, Ajustes, Tus reglas y Participant
   assert.ok(reglas.includes("const unlocked = (ownerUnlocked || !!ownerPasswordCache) && !unverifiedRules;"));
   const people = fn("function renderAdminParticipantes(body)");
   assert.ok(people.includes('${ownerUnverified() ? `disabled title="Hace falta el dueño verificado"` : ``}'));
+  assert.ok(people.includes('data-role="resetpin" ${p.isAdmin && ownerUnverified() ? `disabled title="Hace falta el dueño verificado"` : ``}'), "tampoco se resetea el PIN de un admin");
   assert.ok(/owner_verification_required: "Esta quiniela todavía no tiene un dueño verificado/.test(html));
 });
 
