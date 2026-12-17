@@ -172,7 +172,8 @@ test("CASE F: scoring is untouched -- standings are computed by the browser and 
   // Y el campeón no se toma del cliente: se deriva de la tabla ya saneada, así
   // que nunca puede contradecir lo que se guarda junto a él (y en el cierre,
   // de la tabla oficial del servidor: archivedCloseSummary(checked.table)).
-  assert.ok(serverSrc.includes("const champion = standings.length ? { ...standings[0] } : null;"),
+  // #49: un empate arriba son campeones compartidos (championsOf), sin desempate.
+  assert.ok(serverSrc.includes("return { standings, ...championsOf(standings) };") && serverSrc.includes("return { standings: rows, ...championsOf(rows) };"),
     "el campeón sale de la tabla saneada, no de un campo aparte del cliente");
 });
 

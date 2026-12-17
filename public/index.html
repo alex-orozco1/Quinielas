@@ -2049,6 +2049,7 @@
     close_standings_mismatch: "La tabla no coincide con los puntos guardados, así que no se guardó nada. Vuelve a intentarlo; si se repite, descarga el respaldo y avísanos.",
     close_standings_changed: "Mientras confirmabas venció una jornada y cambiaron los puntos (por ejemplo, un descuento por no pagar). No se guardó nada ni se borró ningún pronóstico: revisa la tabla actualizada y vuelve a intentarlo.",
     tournament_owner_password_required: "Para cerrar el torneo o empezar uno nuevo se necesita la contraseña de administrador. No se cambió nada.",
+    tournament_owner_password_missing: "Esta quiniela todavía no tiene contraseña de administrador, así que nadie puede cerrar el torneo ni empezar uno nuevo sólo con su PIN. Quien organiza la quiniela la crea en Admin → Ajustes → Acceso y después vuelve a intentarlo. No se cambió nada.",
     // Onboarding B (quinielas that remember their creator).
     creator_only: "Mientras no haya contraseña de administrador, sólo quien creó la quiniela puede nombrar o quitar admins.",
     creator_protected: "A quien creó la quiniela sólo se le puede quitar, quitar de admin o resetear el PIN con la contraseña de administrador.",
@@ -9180,6 +9181,27 @@
         <ul class="qz-sum-qs">${bets.map(b => `<li><strong>${esc(b.label)}</strong><span class="muted"> · +${esc(b.points)} ${esc(pointsWord(b.points))} · ${esc(line(b))}</span></li>`).join("")}</ul>
       </details>`;
   }
+  // #49 · Empate en el primer lugar: todos los que comparten los puntos más
+  // altos son campeones, sin desempate (el orden de la lista no es un
+  // criterio). La misma regla que el servidor (championsOf).
+  function championsOfStandings(rows){
+    const list = Array.isArray(rows) ? rows : [];
+    if(!list.length) return [];
+    return list.filter(r => r && r.pts === list[0].pts);
+  }
+  // Los campeones de un torneo archivado: los de ahora traen `champions`;
+  // los anteriores, sólo `champion`, y se muestran tal como quedaron.
+  function archivedChampions(t){
+    if(t && Array.isArray(t.champions) && t.champions.length) return t.champions;
+    return t && t.champion ? [t.champion] : [];
+  }
+  // «1 punto», «0 puntos», «3 puntos».
+  function pointsLabel(n){ return `${n} ${n === 1 ? "punto" : "puntos"}`; }
+  // «Ana», «Ana y Beto», «Ana, Beto y Caro».
+  function joinNames(names){
+    const list = names.map(n => String(n));
+    return list.length <= 1 ? (list[0] || "") : list.slice(0, -1).join(", ") + " y " + list[list.length - 1];
+  }
   function pastTournamentsHtml(){
     if(!meta.pastTournaments || !meta.pastTournaments.length) return "";
     const list = meta.pastTournaments.slice().reverse();
@@ -9211,7 +9233,12 @@
               <div>
                 ${interrupted
                   ? `<strong>Torneo sin cierre formal</strong> <span class="muted">· sin campeón</span>`
-                  : (t.champion ? `<strong>🏆 ${esc(t.champion.name)}</strong> <span class="muted">· ${esc(t.champion.pts)} pts</span>` : `<span class="muted">Sin campeón (no se jugaron jornadas)</span>`)}
+                  : (() => {
+                    const champs = archivedChampions(t);
+                    if(!champs.length) return `<span class="muted">Sin campeón (no se jugaron jornadas)</span>`;
+                    if(champs.length === 1) return `<strong>🏆 ${esc(champs[0].name)}</strong> <span class="muted">· ${esc(champs[0].pts)} pts</span>`;
+                    return `<strong>🏆 Campeones compartidos: ${esc(joinNames(champs.map(c => c.name)))}</strong> <span class="muted">· empate con ${esc(champs[0].pts)} pts</span>`;
+                  })()}
               </div>
               <div class="muted" style="margin-bottom:6px;">${interrupted ? "Interrumpido" : "Cerrado"} el ${date} · ${esc(rounds.length)} ${rounds.length === 1 ? "jornada publicada" : "jornadas publicadas"}</div>
               ${archivedBetsHtml(t)}
@@ -15188,20 +15215,29 @@
         <p class="muted">Las dos opciones dejan el tablero <strong>vacío</strong>: el torneo nuevo empieza sin jornadas.</p>
         <ul class="muted qz-tight" style="margin:0 0 10px 18px;padding:0;">
           <li><strong>Se conserva:</strong> la quiniela, su link, participantes, admins y accesos, tus ajustes y todo el historial.</li>
-          <li><strong>Queda en el historial:</strong> el campeón y la tabla final (si cierras) o la tabla al interrumpir, cuántas jornadas se publicaron y las preguntas extra. También se guardan, aunque hoy el Historial no los muestra, los resultados de cada jornada, los descuentos, la regla de descuentos por no pagar y las reglas de liguilla.</li>
+          <li><strong>Queda en el historial:</strong> el campeón (o los campeones compartidos, si hay empate) y la tabla final (si cierras) o la tabla al interrumpir, cuántas jornadas se publicaron y las preguntas extra. También se guardan, aunque hoy el Historial no los muestra, los resultados de cada jornada, los descuentos, la regla de descuentos por no pagar y las reglas de liguilla.</li>
           <li><strong>Empieza de cero:</strong> jornadas (también borradores y partidos pendientes), puntos, preguntas extra, descuentos y quién pagó. La regla de descuentos por no pagar queda desactivada y la liguilla sin configurar: vuelve a configurarlas si las quieres. El plan empieza en Gratis.</li>
           <li><strong>Competencia:</strong> te sugerimos la anterior y la confirmas o eliges otra.</li>
         </ul>
         <p class="muted qz-tight"><strong>Los pronósticos de cada quien se borran y no se pueden recuperar.</strong> Antes guardamos la tabla que salía de ellos. Si los quieres, descarga el respaldo de arriba primero.</p>
         <p class="muted" id="qz-new-tournament-note" style="margin-top:4px;"></p>
         <div class="divider"></div>
+        ${meta.ownerPasswordSet === false ? `
+        <div class="card" id="qz-close-needs-password" style="border-color:var(--gold);background:#FFF9EC;margin:0;">
+          <p style="margin:0 0 6px;font-weight:700;">Para cerrar el torneo o empezar uno nuevo hace falta la contraseña de administrador</p>
+          <p class="muted" style="margin:0 0 8px;">Esta quiniela todavía no tiene una. Terminar el torneo borra los pronósticos de todos, así que no basta el PIN de un admin.</p>
+          <p class="muted" style="margin:0 0 10px;"><strong>Cómo resolverlo:</strong> quien organiza la quiniela escribe una contraseña en <strong>Acceso → Contraseña de administrador</strong>, más arriba, y toca «Guardar ajustes». Después vuelve aquí: los botones para cerrar aparecen y piden esa contraseña. Si alguien más ya la creó y no la conoces, pídesela.</p>
+          <button class="btn btn-ghost btn-sm" id="qz-go-owner-pw">Ir a Contraseña de administrador</button>
+        </div>
+        ` : `
         <div class="eyebrow">Cerrar torneo</div>
-        <p class="muted">Cuando el torneo terminó: anuncia al campeón y guarda la tabla final. Hace falta al menos un resultado de partidos publicado.</p>
+        <p class="muted">Cuando el torneo terminó: anuncia al campeón y guarda la tabla final. Si hay empate en el primer lugar, quedan como campeones compartidos. Hace falta al menos un resultado de partidos publicado.</p>
         <button class="btn btn-danger" id="qz-close-tournament">Cerrar torneo y empezar uno nuevo</button>
         <div class="divider"></div>
         <div class="eyebrow">Empezar un torneo nuevo sin cierre formal</div>
         <p class="muted">Si este torneo no terminó o no quieres declarar campeón: se archiva como <strong>interrumpido</strong>, sin campeón, con la tabla al momento de interrumpir (no es la final).</p>
         <button class="btn btn-ghost" id="qz-interrupt-tournament">Empezar torneo nuevo sin cierre formal</button>
+        `}
       </div>
     `;
     renderSettingsPlan();
@@ -15329,7 +15365,11 @@
           renderAdminOwner(body);
           return;
         }
-        if(newOwnerPw) ownerPasswordCache = newOwnerPw; // keep future writes authenticated with the new one
+        if(newOwnerPw){
+          ownerPasswordCache = newOwnerPw; // keep future writes authenticated with the new one
+          // #49: ya hay dueño verificable; «Acciones del torneo» vuelve a ofrecer cerrar.
+          meta.ownerPasswordSet = true;
+        }
         saveBtn.textContent = "Guardado ✓";
         toast("✅ Listo, tus ajustes quedaron guardados.");
         setTimeout(() => { renderApp(); }, 600);
@@ -15368,7 +15408,9 @@
       // del torneo anterior.
       renderApp();
       const interrupted = r.kind === "interrupted";
-      const who = !interrupted && r.champion ? ` 🏆 Campeón: ${r.champion.name}.` : "";
+      const champs = interrupted ? [] : (Array.isArray(r.champions) && r.champions.length ? r.champions : (r.champion ? [r.champion] : []));
+      const who = champs.length === 1 ? ` 🏆 Campeón: ${champs[0].name}.`
+        : champs.length > 1 ? ` 🏆 Campeones compartidos (empate con ${pointsLabel(champs[0].pts)}): ${joinNames(champs.map(c => c.name))}.` : "";
       const done = interrupted ? "El torneo anterior quedó en el historial, sin cierre formal." : `Torneo cerrado.${who}`;
       const noArchive = interrupted && r.archived === false;
       toast(r.replayed
@@ -15488,6 +15530,15 @@
     // handler porque el botón se vuelve a pintar en cada render.
     // Las dos acciones comparten el candado: no se puede cerrar e interrumpir
     // a la vez desde la misma pantalla.
+    // #49: sin contraseña de administrador no se ofrece cerrar; esto lleva al
+    // campo donde se crea.
+    const goOwnerPw = document.getElementById("qz-go-owner-pw");
+    if(goOwnerPw) goOwnerPw.addEventListener("click", () => {
+      const input = document.getElementById("qz-owner-pw-set");
+      if(!input) return;
+      scrollBelowHeader(input);
+      input.focus({ preventScroll: true });
+    });
     [["qz-close-tournament", "closed"], ["qz-interrupt-tournament", "interrupted"]].forEach(([id, kind]) => {
       const btn = document.getElementById(id);
       if(!btn) return;
@@ -15548,13 +15599,16 @@
       // decisión comercial la lee. Lleva el id de cada quien para que el
       // servidor compruebe que están todos, y la huella de la lectura.
       const finalStandings = standingsList().map(p => ({ id: p.id, name: p.name, pts: p.pts }));
-      const champion = finalStandings.length ? finalStandings[0] : null;
+      const champions = championsOfStandings(finalStandings);
       const planNow = await loadPlan();
       const losingPlus = !!(planNow && planNow.plan && planNow.plan !== "FREE");
       const head = interrupted
         ? "El torneo queda en el historial como interrumpido, sin campeón, con la tabla al momento de interrumpir (no es la final). Si no se jugó nada, no queda ninguna entrada.\n\n"
-        : (champion
-          ? `🏆 El campeón es ${champion.name} con ${champion.pts} puntos.\n\nSe guarda en el historial, se archivan las jornadas de este torneo y empieza un torneo nuevo.\n\n`
+        : (champions.length
+          ? (champions.length === 1
+            ? `🏆 El campeón es ${champions[0].name} con ${pointsLabel(champions[0].pts)}.`
+            : `🏆 Empate en el primer lugar con ${pointsLabel(champions[0].pts)}: ${joinNames(champions.map(c => c.name))} son campeones compartidos. No hay desempate: así queda en el historial.`)
+            + `\n\nSe guarda en el historial, se archivan las jornadas de este torneo y empieza un torneo nuevo.\n\n`
           : "Se cierra el torneo (sin jornadas jugadas), se archivan las jornadas y empieza un torneo nuevo.\n\n");
       const confirmMsg = head
         + "El torneo nuevo empieza con el tablero vacío: sin jornadas ni borradores, puntos en cero, nadie marcado como pagado, sin regla de descuentos por no pagar y la liguilla sin configurar. Confirmarás la competencia.\n\n"

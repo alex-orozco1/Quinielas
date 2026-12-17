@@ -414,10 +414,10 @@ test.describe("P1 · torneo nuevo con el tablero vacío (servidor real)", () => 
     assert.equal((await stored(q)).participants.find((p) => p.id === q.beto.id).paid, true);
   });
 
-  // P2-A (Product): con empates, el orden y el campeón salen de la tabla
-  // OFICIAL del servidor (puntos de mayor a menor; en empate, el orden de la
-  // lista de participantes: la regla de siempre de QRACKS), nunca del orden
-  // que mande la petición.
+  // P2-A (Product): con empates, el orden sale de la tabla OFICIAL del
+  // servidor (puntos de mayor a menor; en empate, el orden de la lista de
+  // participantes, sólo para mostrar), nunca del orden que mande la petición.
+  // #49: un empate arriba ya no elige a nadie: son campeones compartidos.
   async function empatados(tag, conPunto) {
     const q = await jugado(tag);            // Beto acertó r1 (1 punto); Ana, 0
     const m = await stored(q);
@@ -434,7 +434,7 @@ test.describe("P1 · torneo nuevo con el tablero vacío (servidor real)", () => 
   const fila = (ids, name, pts) => ({ id: ids[name], name, pts });
 
   for (const kind of ["closed", "interrupted"]) {
-    itest(`P2-A · ${kind} · dos empatados arriba: una petición que los invierte no cambia el orden archivado ni al campeón`, async () => {
+    itest(`P2-A · ${kind} · dos empatados arriba: una petición que los invierte no cambia el orden archivado; son campeones compartidos`, async () => {
       const { q, ids } = await empatados("tn-e2" + kind[0], ["Carla"]);   // Beto 1, Carla 1, Ana 0, Dani 0
       const manipulada = [fila(ids, "Carla", 1), fila(ids, "Beto", 1), fila(ids, "Dani", 0), fila(ids, "Ana", 0)];
       const r = await terminar(q, kind, { standings: manipulada });
@@ -443,20 +443,22 @@ test.describe("P1 · torneo nuevo con el tablero vacío (servidor real)", () => 
       const table = kind === "closed" ? arch.standings : arch.interruptedStandings;
       assert.deepEqual(table.map((x) => [x.name, x.pts]), [["Beto", 1], ["Carla", 1], ["Ana", 0], ["Dani", 0]], "el orden oficial, no el de la petición");
       if (kind === "closed") {
-        assert.deepEqual(arch.champion, { name: "Beto", pts: 1 });
-        assert.deepEqual(r.body.champion, { name: "Beto", pts: 1 });
-      } else assert.equal(arch.champion, null);
+        assert.equal(arch.champion, null, "ninguno de los dos es «el» campeón");
+        assert.deepEqual(arch.champions, [{ name: "Beto", pts: 1 }, { name: "Carla", pts: 1 }]);
+        assert.deepEqual([r.body.champion, r.body.champions], [null, arch.champions]);
+      } else assert.deepEqual([arch.champion, arch.champions, r.body.champions], [null, undefined, []]);
     });
   }
 
-  itest("P2-A · tres empatados arriba (y dos abajo): la petición manipulada no elige campeón; la pantalla y el servidor coinciden", async () => {
+  itest("P2-A · tres empatados arriba (y uno abajo): la petición manipulada no elige campeón; los tres comparten; la pantalla y el servidor coinciden", async () => {
     const { q, ids } = await empatados("tn-e3", ["Carla", "Dani"]);      // Beto, Carla, Dani 1; Ana 0
     const manipulada = [fila(ids, "Dani", 1), fila(ids, "Carla", 1), fila(ids, "Beto", 1), fila(ids, "Ana", 0)];
     const r = await terminar(q, "closed", { standings: manipulada });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     const arch = (await stored(q)).pastTournaments.at(-1);
     assert.deepEqual(arch.standings.map((x) => x.name), ["Beto", "Carla", "Dani", "Ana"]);
-    assert.deepEqual(arch.champion, { name: "Beto", pts: 1 });
+    assert.equal(arch.champion, null);
+    assert.deepEqual(arch.champions.map((x) => x.name), ["Beto", "Carla", "Dani"], "los tres, sin desempate; Ana no");
     // Sin manipular (la tabla como la arma la pantalla) el resultado es el mismo.
     const { q: q2 } = await empatados("tn-e3b", ["Carla", "Dani"]);
     const r2 = await terminar(q2, "closed");
@@ -559,5 +561,120 @@ test.describe("P1 · torneo nuevo con el tablero vacío (servidor real)", () => 
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     const st = await stored(q);
     assert.deepEqual([st.rounds.length, st.pastTournaments[0].kind, st.pastTournaments[0].champion], [0, "interrupted", null]);
+  });
+
+  // #49 · Empate en el primer lugar: campeones compartidos, sin desempate.
+  // Ana y Beto aciertan lo mismo; los historiales anteriores no se tocan.
+  async function empateArriba(tag, { anaPick = "A", betoPick = "A", resultado = "A" } = {}) {
+    const q = await quiniela(tag);
+    let v = await read(q);
+    v.rounds = [{ id: "e1", number: 1, deadline: enHoras(24), results: {}, resultsPublished: false, published: true, matches: [{ id: "em1", teamA: "León", teamB: "Santos" }] }];
+    assert.equal((await write(q, v)).status, 200);
+    assert.equal((await pickAs(q, q.ana, { e1: { em1: anaPick } })).status, 200);
+    assert.equal((await pickAs(q, q.beto, { e1: { em1: betoPick } })).status, 200);
+    const st = await stored(q);
+    st.rounds[0].deadline = new Date(Date.now() - 60e3).toISOString();
+    // Un torneo cerrado ANTES de este cambio: sólo `champion`. No se toca.
+    st.pastTournaments = [{ closedAt: "2025-05-01T00:00:00.000Z", kind: "closed", champion: { name: "Caro", pts: 9 }, standings: [{ name: "Caro", pts: 9 }, { name: "Ana", pts: 9 }], rounds: [], cycle: 0 }];
+    await dbQuery("UPDATE kv SET value = $2 WHERE key = $1", [q.metaKey, JSON.stringify(st)]);
+    v = await read(q);
+    Object.assign(v.rounds[0], { results: { em1: resultado }, resultsPublished: true });
+    assert.equal((await write(q, v)).status, 200);
+    return q;
+  }
+
+  itest("#49 · empate en el primer lugar: campeones compartidos en la respuesta, el archivo y la repetición; lo anterior no cambia", async () => {
+    const q = await empateArriba("tn-empate");
+    const before = (await stored(q)).pastTournaments[0];
+    const id = intentId("tie");
+    const r = await terminar(q, "closed", { closeIntentId: id });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const names = (list) => list.map((c) => c.name).sort();
+    assert.deepEqual(names(r.body.champions), ["Ana", "Beto"], "los dos, sin desempate");
+    assert.ok(r.body.champions.every((c) => c.pts === 1));
+    assert.equal(r.body.champion, null, "nadie es «el» campeón de un empate");
+    const st = await stored(q);
+    assert.equal(st.pastTournaments.length, 2);
+    assert.deepEqual(st.pastTournaments[0], before, "el historial anterior queda exactamente igual");
+    const arch = st.pastTournaments[1];
+    assert.deepEqual([arch.kind, arch.champion, names(arch.champions)], ["closed", null, ["Ana", "Beto"]]);
+    assert.deepEqual(arch.standings.map((x) => x.pts), [1, 1], "la tabla final sigue completa");
+    // La misma intención otra vez: lo registrado, con los dos.
+    const again = await terminar(q, "closed", { closeIntentId: id, body: { expectedCycle: 1 } });
+    assert.equal(again.body.replayed, true, JSON.stringify(again.body));
+    assert.deepEqual(names(again.body.champions), ["Ana", "Beto"]);
+    assert.equal(again.body.champion, null);
+  });
+
+  itest("#49 · empate en cero (nadie acertó): todos comparten; con un ganador claro, uno solo", async () => {
+    const q = await empateArriba("tn-empate0", { anaPick: "B", betoPick: "D", resultado: "A" });
+    const r = await terminar(q, "closed");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.champions.map((c) => [c.name, c.pts]).sort(), [["Ana", 0], ["Beto", 0]]);
+    assert.equal(r.body.champion, null);
+    const solo = await empateArriba("tn-solo", { anaPick: "B", betoPick: "A", resultado: "A" });
+    const s = await terminar(solo, "closed");
+    assert.equal(s.status, 200, JSON.stringify(s.body));
+    assert.deepEqual([s.body.champion, s.body.champions], [{ name: "Beto", pts: 1 }, [{ name: "Beto", pts: 1 }]]);
+    const arch = (await stored(solo)).pastTournaments[1];
+    assert.deepEqual([arch.champion, arch.champions], [{ name: "Beto", pts: 1 }, [{ name: "Beto", pts: 1 }]]);
+    // Interrumpido: nunca hay campeón, tampoco compartido.
+    const i = await empateArriba("tn-empate-int");
+    const ri = await terminar(i, "interrupted");
+    assert.equal(ri.status, 200, JSON.stringify(ri.body));
+    assert.deepEqual([ri.body.champion, ri.body.champions], [null, []]);
+    const ai = (await stored(i)).pastTournaments[1];
+    assert.deepEqual([ai.kind, ai.champion, ai.champions], ["interrupted", null, undefined]);
+  });
+
+  // #49 · Quiniela antigua sin contraseña de administrador (y sin creador): no
+  // hay dueño verificable. Ningún PIN ni sesión de admin cierra ni reinicia;
+  // se explica cómo resolverlo. La liguilla la siguen configurando los admins.
+  itest("#49 · sin contraseña de administrador: ningún PIN ni sesión cierra ni reinicia; al crearla, se puede; la liguilla sigue igual", async () => {
+    const q = await quiniela("tn-legacy", { league: "4350" });
+    let st = await stored(q);
+    delete st.creatorId;
+    delete st.settings.ownerPassword;
+    st.participants.find((p) => p.id === q.beto.id).isAdmin = true;   // Beto co-admin
+    st.rounds = [{ id: "l1", number: 1, deadline: new Date(Date.now() - 60e3).toISOString(), results: { lm1: "A" }, resultsPublished: true, published: true, matches: [{ id: "lm1", teamA: "A", teamB: "B" }] }];
+    await dbQuery("UPDATE kv SET value = $2 WHERE key = $1", [q.metaKey, JSON.stringify(st)]);
+    const c0 = (await entryOf(q)).tournamentScope.editionSeq;
+    const anaPin = { "X-Qracks-Auth": q.ana.pin, "X-Qracks-Participant": q.ana.id };
+    const betoPin = { "X-Qracks-Auth": q.beto.pin, "X-Qracks-Participant": q.beto.id };
+    const before = JSON.stringify(await stored(q));
+    const standings = [{ id: q.ana.id, name: "Ana", pts: 0 }, { id: q.beto.id, name: "Beto", pts: 0 }];
+    for (const [name, headers] of [["PIN del co-admin", betoPin], ["PIN de la admin original", anaPin]]) {
+      for (const interrupt of [true, false]) {
+        const r = await closeWithSnapshot(q.slug, headers, { expectedCycle: c0, closeIntentId: intentId("leg"), interrupt, standings });
+        assert.deepEqual([r.status, r.body.error], [403, "tournament_owner_password_missing"], name + " " + JSON.stringify(r.body));
+      }
+    }
+    // Sesión del navegador del co-admin (cookie), sin cabeceras.
+    const sess = await call("POST", `/api/quinielas/${q.slug}/tournament/new-cycle`, { ip: q.betoPhone.ip, cookie: q.betoPhone.cookie,
+      body: { expectedCycle: c0, closeIntentId: intentId("ses"), standings, basis: "0".repeat(64) } });
+    assert.equal(sess.status, 403, JSON.stringify(sess.body));
+    assert.ok(["tournament_owner_password_missing", "forbidden"].includes(sess.body.error), JSON.stringify(sess.body));
+    // Anónimo, o una «contraseña» inventada: lo de siempre, sin explicar nada.
+    for (const headers of [{}, { "X-Qracks-Auth": "inventada-123" }]) {
+      const r = await call("POST", `/api/quinielas/${q.slug}/tournament/close`, { headers, body: { expectedCycle: c0, closeIntentId: intentId("anon"), standings } });
+      assert.deepEqual([r.status, r.body.error], [403, "forbidden"], JSON.stringify(r.body));
+    }
+    assert.equal(JSON.stringify(await stored(q)), before, "nada cambió");
+    assert.equal((await entryOf(q)).tournamentScope.editionSeq, c0, "el ciclo no avanzó");
+    // Los admins siguen configurando la liguilla con su PIN, como antes.
+    const lg = await setLiguillaRules(q, RULES, { headers: betoPin });
+    assert.equal(lg.status, 200, "el co-admin configura la liguilla: " + JSON.stringify(lg.body));
+    // Cómo se resuelve: quien organiza crea la contraseña (en una quiniela
+    // antigua, como siempre, con su PIN de admin) y cierra con ella.
+    const pw = "dueña-" + Date.now().toString(36);
+    const v = await call("GET", kvPath(q.slug), { headers: anaPin });
+    const value = v.body.value; value.settings.ownerPassword = pw;
+    const saved = await call("POST", kvPath(q.slug), { headers: anaPin, body: { value } });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const still = await closeWithSnapshot(q.slug, betoPin, { expectedCycle: c0, closeIntentId: intentId("pin2"), interrupt: true });
+    assert.deepEqual([still.status, still.body.error], [403, "tournament_owner_password_required"], "con contraseña, el PIN sigue sin bastar");
+    const ok = await closeWithSnapshot(q.slug, { "X-Qracks-Auth": pw }, { expectedCycle: c0, closeIntentId: intentId("own"), interrupt: false });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal((await entryOf(q)).tournamentScope.editionSeq, c0 + 1);
   });
 });

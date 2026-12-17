@@ -641,8 +641,8 @@ test("SECURITY: the client never supplies a scope, a sequence or a lifecycle", (
   const sanitizer = stripComments(fnBody(serverSrc, "function sanitizeCloseSummary("));
   assert.ok(sanitizer.includes("body.standings"), "la tabla entra por el sanitizador");
   assert.ok(sanitizer.includes("MAX_ARCHIVED_STANDINGS"), "y viene acotada");
-  assert.ok(sanitizer.includes("const champion = standings.length ? { ...standings[0] } : null;"),
-    "el campeón se deriva de la tabla saneada, no se recibe aparte");
+  assert.ok(sanitizer.includes("...championsOf(standings)"),
+    "el campeón (o los compartidos, #49) se deriva de la tabla saneada, no se recibe aparte");
   assert.ok(!/body\.champion/.test(stripComments(serverSrc)),
     "un campeón mandado por el cliente no se lee en ninguna parte");
 });

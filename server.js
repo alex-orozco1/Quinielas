@@ -3667,9 +3667,22 @@ function sanitizeCloseSummary(body) {
     : [];
   // The champion is not taken on trust either: it is the top of the table we
   // just sanitised, so it can never disagree with the standings stored next
-  // to it.
-  const champion = standings.length ? { ...standings[0] } : null;
-  return { standings, champion };
+  // to it. Un empate arriba son campeones compartidos (championsOf).
+  return { standings, ...championsOf(standings) };
+}
+
+// #49 · Empate en el primer lugar: TODOS los que comparten los puntos más
+// altos son campeones, sin desempate inventado (el orden de la lista de
+// participantes no es un criterio). `champions` lleva a todos; `champion`
+// sólo existe cuando hay uno solo, así ningún lector puede tomar al primero
+// de un empate como «el» campeón. Los historiales anteriores (sólo
+// `champion`) se quedan como estaban.
+function championsOf(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!list.length) return { champion: null, champions: [] };
+  const top = list[0].pts;
+  const champions = list.filter((r) => r.pts === top).map((r) => ({ name: r.name, pts: r.pts }));
+  return { champion: champions.length === 1 ? { ...champions[0] } : null, champions };
 }
 
 // ---------- AUD-02 / AUD-05: lo que el Admin leyó, completo ----------
@@ -3786,7 +3799,7 @@ function archivedCloseSummary(meta, standings) {
   // quedara fuera no tendría cómo recuperar su lugar). El tamaño lo acota la
   // lista de participantes, no un número fijo.
   const rows = standings.map((r) => ({ name: names.get(r.id) || "Sin nombre", pts: r.pts }));
-  return { standings: rows, champion: rows.length ? { ...rows[0] } : null };
+  return { standings: rows, ...championsOf(rows) };
 }
 
 // Lectura completa para el Admin: meta (vista de admin) + pronósticos de todos
@@ -3877,25 +3890,29 @@ async function finishTournament(req, res, kind) {
       await client.query("ROLLBACK");
       return res.status(404).json({ error: "not_found" });
     }
-    // Terminar el torneo borra los pronósticos de todos (irreversible). Con
-    // contraseña de administrador guardada, sólo esa contraseña lo hace: un
-    // PIN de admin (co-admin) no basta, igual que no basta para cambiar
+    // Terminar el torneo borra los pronósticos de todos (irreversible). Sólo
+    // la contraseña de administrador (la del dueño) lo hace: un PIN o una
+    // sesión de admin (co-admin) no basta, igual que no basta para cambiar
     // cuota, puntos o nombre (RULE_SETTINGS_FIELDS). Se comprueba UNA vez,
     // para no contar dos intentos fallidos (Technical QA P1).
+    // #49: una quiniela antigua SIN esa contraseña no tiene un dueño que se
+    // pueda verificar; antes cualquier admin con su PIN la cerraba. Ahora no
+    // se cierra ni se reinicia hasta que exista (Ajustes → Acceso), y se dice
+    // cómo resolverlo, sólo a un admin; a cualquier otro, lo de siempre.
     const storedOwnerPassword = !!(metaBefore.settings && metaBefore.settings.ownerPassword);
-    if (storedOwnerPassword) {
-      if (!headerIsOwnerPassword(req, slug, metaBefore)) {
-        await client.query("ROLLBACK");
-        if (sendIfCredentialThrottled(req, res)) return;
-        return res.status(403).json({ error: "tournament_owner_password_required" });
-      }
-    } else {
+    if (!storedOwnerPassword) {
       const { isAdminOrOwner } = computeRequesterIdentity(req, slug, metaBefore);
+      await client.query("ROLLBACK");
       if (!isAdminOrOwner) {
-        await client.query("ROLLBACK");
         if (sendIfCredentialThrottled(req, res)) return;
         return res.status(403).json({ error: "forbidden" });
       }
+      return res.status(403).json({ error: "tournament_owner_password_missing" });
+    }
+    if (!headerIsOwnerPassword(req, slug, metaBefore)) {
+      await client.query("ROLLBACK");
+      if (sendIfCredentialThrottled(req, res)) return;
+      return res.status(403).json({ error: "tournament_owner_password_required" });
     }
     if (!isUsableIntentId(intentId)) {
       await client.query("ROLLBACK");
@@ -3933,6 +3950,9 @@ async function finishTournament(req, res, kind) {
         previousCycles: Array.isArray(entry.scopeHistory) ? entry.scopeHistory.length : 0,
         archivedRounds: recorded.archivedRounds,
         champion: recorded.champion || null,
+        // Un cierre registrado antes de los campeones compartidos sólo tiene
+        // `champion`: se responde con él, tal como quedó.
+        champions: Array.isArray(recorded.champions) ? recorded.champions : (recorded.champion ? [recorded.champion] : []),
       });
     }
 
@@ -3999,12 +4019,13 @@ async function finishTournament(req, res, kind) {
       return res.status(409).json({ error: checked.error });
     }
     // Lo que se archiva sale de la tabla OFICIAL del servidor (su orden, con
-    // el desempate de siempre; P2-A) con los NOMBRES guardados, leídos bajo
-    // lock: una fila nunca se cae por un nombre raro y el campeón es siempre
-    // el primero de ese orden. Interrumpido: la misma tabla, pero NUNCA hay
+    // el orden de siempre para mostrar empates; P2-A) con los NOMBRES
+    // guardados, leídos bajo lock: una fila nunca se cae por un nombre raro.
+    // Campeones: todos los que empatan arriba (#49, championsOf); ese orden
+    // nunca elige a uno. Interrumpido: la misma tabla, pero NUNCA hay
     // campeón (Product).
     summary = archivedCloseSummary(metaBefore, checked.table);
-    if (interrupted) summary = { standings: summary.standings, champion: null };
+    if (interrupted) summary = { standings: summary.standings, champion: null, champions: [] };
 
     const now = new Date(refMs).toISOString();
     const commercialConfig = (await getRow("commercial_config", client)) || DEFAULT_COMMERCIAL_CONFIG;
@@ -4069,7 +4090,7 @@ async function finishTournament(req, res, kind) {
     const archiveEntry = interrupted
       // NUNCA tabla final ni campeón: es la tabla al momento de interrumpir.
       ? (hasActivity ? { closedAt: now, kind: "interrupted", interruptedAt: now, champion: null, standings: null, interruptedStandings: summary.standings, ...archivedCommon } : null)
-      : { closedAt: now, kind: "closed", champion: summary.champion, standings: summary.standings, ...archivedCommon };
+      : { closedAt: now, kind: "closed", champion: summary.champion, champions: summary.champions, standings: summary.standings, ...archivedCommon };
     if (archiveEntry) meta.pastTournaments.push(archiveEntry);
     meta.rounds = [];
     // DATA-004C — hallazgo del QA adversarial de este mismo ticket. Los fixtures
@@ -4112,6 +4133,7 @@ async function finishTournament(req, res, kind) {
       fromCycle: storedCycle, toCycle: moved.next.editionSeq,
       archivedRounds: archived.length,
       champion: summary.champion,
+      champions: summary.champions,
     };
 
     // Both rows, one COMMIT. This is the whole fix: there is no window in
@@ -4131,6 +4153,7 @@ async function finishTournament(req, res, kind) {
       previousCycles: entry.scopeHistory.length,
       archivedRounds: archived.length,
       champion: summary.champion,
+      champions: summary.champions,
     });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
