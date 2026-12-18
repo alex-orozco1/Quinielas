@@ -1406,7 +1406,7 @@
   #quiniela-root .qz-name-cell{ min-width:132px; max-width:180px; overflow:hidden; text-overflow:ellipsis; }
   #quiniela-root .qz-name-cell input{ width:100%; min-width:120px; }
   /* Tabla: the name wraps (with its badges below) instead of being cut. */
-  #quiniela-root .qz-name-cell.qz-name-wrap{ white-space:normal; overflow:visible; min-width:120px; max-width:200px; }
+  #quiniela-root .qz-name-cell.qz-name-wrap{ white-space:normal; overflow:visible; min-width:120px; max-width:200px; overflow-wrap:anywhere; }
   #quiniela-root .qz-name-wrap .badge{ display:inline-block; margin-top:2px; }
   #quiniela-root tr.me .qz-sticky-col{ background:#FBF3DE; }
   /* Claridad de puntos: «Ver desglose» en la Tabla y totales de jornada */
@@ -14879,7 +14879,7 @@
                 <td style="text-align:center;"><input type="checkbox" data-role="admin" ${p.isAdmin?'checked':''} ${ownerUnverified() ? `disabled title="Hace falta el dueño verificado"` : ``}></td>
                 <td style="text-align:center;"><input type="checkbox" data-role="paid" ${p.paid?'checked':''}></td>
                 <td style="text-align:center;">${p.hasPin ? `<button class="btn btn-ghost btn-sm" data-role="resetpin" ${p.isAdmin && ownerUnverified() ? `disabled title="Hace falta el dueño verificado"` : ``}>🔒 Resetear</button>` : `<span class="muted">Sin PIN</span>`}</td>
-                <td style="text-align:center;"><button class="btn btn-danger btn-sm" data-role="remove">Borrar</button></td>
+                <td style="text-align:center;"><button class="btn btn-danger btn-sm" data-role="remove" ${p.isAdmin && ownerUnverified() ? `disabled title="Hace falta el dueño verificado"` : ``}>Borrar</button></td>
               </tr>
             `).join("")}
           </tbody>
@@ -15125,11 +15125,16 @@
     }
     if(!ownerUnlocked){
       const unverifiedLocked = ownerUnverified();
-      body.innerHTML = planCard + `
+      // #49 (Producto P3-a): sin dueño verificado, el aviso va primero, antes
+      // de «Tu plan», para que se vea sin desplazarse.
+      body.innerHTML = (unverifiedLocked ? `
         <div class="card">
           <div class="eyebrow">Ajustes protegidos</div>
-          ${unverifiedLocked ? `
           ${ownerVerificationHtml("qz-owner-verify-locked", "cambiar el nombre, la cuota o los puntos, nombrar o quitar admins, o cerrar o reiniciar el torneo")}
+        </div>` : ``) + planCard + `
+        <div class="card">
+          <div class="eyebrow">${unverifiedLocked ? "Lo demás de Ajustes" : "Ajustes protegidos"}</div>
+          ${unverifiedLocked ? `
           <p class="muted">Con tu PIN de admin puedes entrar a lo demás de Ajustes: la liga, la temporada y el respaldo.</p>
           ` : `
           <p class="muted">Estos ajustes (nombre del grupo, liga y contraseña) están protegidos. Ingresa la contraseña de administrador. Cerrar o reiniciar el torneo también la pide.</p>
@@ -17219,7 +17224,7 @@
               ${list.map((p,i) => `
                 <tr>
                   <td class="pos ${spectatorRanks[i]===1?'top1':''}" style="text-align:center;">${spectatorRanks[i]}</td>
-                  <td>${esc(p.name)} ${p.isAdmin?'<span class="badge admin">ADMIN</span>':''}</td>
+                  <td style="overflow-wrap:anywhere;">${esc(p.name)} ${p.isAdmin?'<span class="badge admin">ADMIN</span>':''}</td>
                   <td style="text-align:center;font-weight:700;">${esc(p.pts < 0 ? "−" + Math.abs(p.pts) : p.pts)}</td>
                 </tr>
               `).join("")}
