@@ -342,9 +342,57 @@ test("#35 · pasar a «Editar» otra jornada abandona la edición anterior, como
 
 test("#35 · al cerrar el torneo, lo que se estaba escribiendo era del torneo que terminó", () => {
   const body = extractFunctionBody(indexSrc, "async function finishClose(r)");
-  const clear = body.indexOf("clearAllRoundDrafts();");
-  assert.ok(clear !== -1 && clear > body.indexOf("adoptFreshMeta(meta, fresh)") && clear < body.indexOf('renderAdmin(document.getElementById("qz-main"));'));
-  assert.ok(body.includes("renderAdminRondas._editingId = null;") && body.includes("renderAdminRondas._draft = null;"));
+  const helper = extractFunctionBody(indexSrc, "async function adoptTournamentChange(prefetched)");
+  const clear = helper.indexOf("clearAllRoundDrafts();");
+  assert.ok(clear !== -1 && clear > helper.indexOf("adoptFreshMeta(meta, fresh)"));
+  assert.ok(helper.includes("renderAdminRondas._editingId = null;") && helper.includes("renderAdminRondas._draft = null;"));
+  assert.ok(body.indexOf("if(!(await adoptTournamentChange())) return;") !== -1 && body.indexOf("if(!(await adoptTournamentChange())) return;") < body.indexOf("renderApp();"));
+});
+
+test("#49 + #59 · al cambiar de torneo, lo propio de esta pestaña (pronósticos, cola y borradores de liguilla, respuestas a medias, «Tus reglas») se reinicia y se vuelve a leer", () => {
+  const helper = extractFunctionBody(indexSrc, "async function adoptTournamentChange(prefetched)");
+  const fresh = helper.indexOf("adoptFreshMeta(meta, fresh)");
+  const answers = helper.indexOf("window.sessionStorage.removeItem(answerDraftKey());");
+  const reset = helper.indexOf("lgResetSession();");
+  const reread = helper.indexOf("const picks = await lgReadPicks(who);");
+  const reglas = helper.indexOf("renderAdminReglas._state = null;");
+  assert.ok(fresh !== -1 && fresh < answers && answers < reset && reset < reread, "primero el estado del servidor, después olvidar y releer");
+  assert.ok(reglas > fresh, "tampoco «Tus reglas» conserva la foto del torneo anterior (penalización, liguilla)");
+  // Lo usan el cierre en esta pestaña y la pestaña que perdió la carrera (#49 UX F2).
+  const close = extractFunctionBody(indexSrc, "async function finishClose(r)");
+  assert.ok(close.indexOf("if(!(await adoptTournamentChange())) return;") < close.indexOf("renderApp();"));
+  const failed = extractFunctionBody(indexSrc, "function closeFailed(r, kind)");
+  const stale = failed.slice(failed.indexOf('if(r.error === "stale_tournament_cycle"){'), failed.indexOf("})();", failed.indexOf('if(r.error === "stale_tournament_cycle"){')));
+  assert.ok(stale.indexOf("if(!(await adoptTournamentChange())) return;") !== -1 && stale.indexOf("if(!(await adoptTournamentChange())) return;") < stale.indexOf("renderApp();"), "la otra pestaña se pone al día entera");
+  assert.ok(stale.includes("Este torneo ya se cerró desde otra pestaña o dispositivo."));
+});
+
+test("#49 UX F4 · una pestaña de un torneo que terminó: si el guardado sale raro y la jornada ya no existe, se pone al día y lo dice", () => {
+  const gone = extractFunctionBody(indexSrc, "async function picksRoundGone(round, result, stillValid)");
+  // Sólo pregunta si el guardado salió raro: un guardado normal no hace consultas de más.
+  assert.ok(gone.indexOf("if(!odd) return false;") < gone.indexOf("getMeta("));
+  assert.ok(gone.includes('["network_error", "session_changed", "picks_not_loaded"].includes(result.error)'), "sin red no se confunde con un torneo terminado");
+  assert.ok(gone.includes("fresh.rounds.some(r => r && r.id === round.id)) return false;"), "si la jornada sigue, todo igual");
+  assert.ok(gone.indexOf("if(!(await adoptTournamentChange(fresh))) return true;") !== -1 && gone.indexOf("if(!(await adoptTournamentChange(fresh))) return true;") < gone.indexOf("renderApp();"));
+  assert.ok(gone.includes("Este torneo ya terminó y empezó uno nuevo.") && gone.includes("ese pronóstico no se guardó"));
+  const save = extractFunctionBody(indexSrc, "async function attemptSavePicks(statusEl, round, onSuccess, suppressLoadingAndSuccess, onManualRetry)");
+  const call = save.indexOf("if(await picksRoundGone(round, result, stillValid)) return false;");
+  assert.ok(call !== -1 && call < save.indexOf("const liveEl"), "antes de decir «guardado» o «cambió en otra pestaña»");
+  // Revisión técnica de 7643659 (P0): tras esa espera, la respuesta puede ser de
+  // otra sesión («Cambiar usuario»): se vuelve a comprobar antes de tocar la pantalla.
+  const recheck = save.indexOf("if(!stillValid()) return result.ok;", call);
+  assert.ok(recheck !== -1 && recheck < save.indexOf("const liveEl"), "se vuelve a comprobar la sesión después de leer la meta");
+  const adopt = gone.indexOf("if(!(await adoptTournamentChange(fresh))) return true;");
+  assert.ok(gone.indexOf("if(!stillValid()) return true;") > gone.indexOf("getMeta(") && gone.indexOf("if(!stillValid()) return true;") < adopt, "y antes de reiniciar nada");
+  assert.ok(gone.indexOf("if(!stillValid(lgGen)) return true;") > adopt && gone.indexOf("if(!stillValid(lgGen)) return true;") < gone.indexOf("renderApp();"), "y antes de pintar o avisar");
+  // Revisión UX de c430f08 (N3): la sesión cuenta aunque vuelva a entrar la misma persona.
+  assert.ok(save.includes("const context = { participantId: currentUser.id, slug: SLUG, roundId: round.id, seqKey, gen: lgGen };"));
+  assert.ok(save.includes("&& SLUG === context.slug && lgGen === gen;"));
+  const helper = extractFunctionBody(indexSrc, "async function adoptTournamentChange(prefetched)");
+  assert.ok(/const picks = await lgReadPicks\(who\);\s*if\(same\(gen\)\) myPicks = picks;/.test(helper), "lo releído no se asigna a otra sesión");
+  // Revisión técnica de c430f08: después de esa espera no se reinicia nada más
+  // (la ejecución con una sesión que cambia está en fiabilidad.test.js).
+  assert.ok(helper.lastIndexOf("allPicksCache = {};") < helper.indexOf("await lgReadPicks(who)") && helper.lastIndexOf("renderAdminReglas._state = null;") < helper.indexOf("await lgReadPicks(who)"));
 });
 
 test("#35 · cambiar de usuario: quien entra después en la misma pestaña empieza en blanco", () => {

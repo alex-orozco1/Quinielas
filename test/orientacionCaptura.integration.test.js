@@ -74,19 +74,26 @@ test.describe("orientación: jornadas del torneo con resultados publicados", () 
     assert.equal("resultsRoundIdsByScope" in (await read(q)), false, "no se guarda en la meta");
   });
 
-  itest("torneo nuevo (sin cerrar el anterior): vuelve a cero aunque las jornadas viejas sigan en el tablero", async () => {
+  itest("torneo nuevo (sin cerrar el anterior): vuelve a cero; el tablero queda vacío y el ciclo anterior conserva su registro", async () => {
+    // #49: empezar un torneo nuevo deja el tablero vacío y archiva el anterior
+    // (interrumpido). El conteo de orientación es por ciclo: el nuevo empieza en
+    // cero y el del ciclo anterior se queda como estaba.
     const q = await conJornadas("ciclo", [1, 2, 3, 4, 5]);
     await cerrar(q);
     for (const id of ["r1", "r2", "r3", "r4", "r5"]) await publicarResultados(q, id);
     assert.equal(await counted(q), 5);
     const entry = await entryOf(q);
-    const nc = await call("POST", `/api/quinielas/${q.slug}/tournament/new-cycle`, { headers: { "X-Qracks-Auth": q.owner }, body: { expectedCycle: entry.tournamentScope.editionSeq } });
+    const oldScope = entry.tournamentScope.id;
+    const nc = await require("./helpers/realServer").closeWithSnapshot(q.slug, { "X-Qracks-Auth": q.owner },
+      { expectedCycle: entry.tournamentScope.editionSeq, closeIntentId: "itnew" + Date.now().toString(36), interrupt: true });
     assert.equal(nc.status, 200, JSON.stringify(nc.body));
     assert.equal(await counted(q), 0, "el torneo nuevo empieza en cero");
-    // Corregir un resultado del torneo anterior (sigue en el tablero) no cuenta en el nuevo.
-    await publicarResultados(q, "r5", "B");
-    assert.equal(await counted(q), 0);
     const v = await read(q);
+    assert.deepEqual(v.rounds, [], "el tablero queda vacío");
+    assert.equal(v.pastTournaments[0].kind, "interrupted");
+    const after = await entryOf(q);
+    assert.notEqual(after.tournamentScope.id, oldScope);
+    assert.equal(after.resultsRoundIdsByScope[oldScope].length, 5, "el ciclo anterior conserva su registro");
     v.rounds.push(round(6));
     assert.equal((await write(q, v)).status, 200);
     await cerrar(q);

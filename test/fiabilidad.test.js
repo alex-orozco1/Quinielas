@@ -4,6 +4,7 @@
 // descuentos de un torneo archivado no restan en el nuevo.
 
 const test = require("node:test");
+require("./helpers/standingsGlobal");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -91,6 +92,97 @@ test("AUD-01 · navegador: un guardado a la vez, con su base; una lectura fallid
   assert.ok(vote.includes("Todavía no puedes elegir: primero carga tus pronósticos guardados."));
 });
 
+test("#49 · una lectura de pronósticos que vuelve después de «Cambiar usuario» no se adopta como base de nadie (revisión técnica de 6833898)", async () => {
+  const src = fn("async function lgReadPicks(pid)");
+  const run = (scope) => new Function("scope", `with(scope){ ${src}; return lgReadPicks; }`)(scope);
+  const make = () => {
+    const calls = [];
+    let release;
+    const scope = {
+      lgSeq: 0, lgGen: 1, SLUG: "q1", currentUser: { id: "beto" }, myPicks: { ana: true }, lgRefreshed: {},
+      getPicks: () => new Promise((r) => { release = r; }),
+      adoptPicksBase: (pid, doc) => calls.push(["adopt", pid, doc]),
+      failPicksBase: (pid) => calls.push(["fail", pid]),
+      lgMergeServer: () => calls.push(["merge"]),
+    };
+    return { scope, calls, release: (v) => release(v) };
+  };
+  // Normal: la misma sesión adopta lo leído.
+  const ok = make();
+  const p0 = run(ok.scope)("beto");
+  ok.release({ r1: { m1: "A" } });
+  assert.deepEqual(await p0, { r1: { m1: "A" } });
+  assert.deepEqual(ok.calls, [["adopt", "beto", { r1: { m1: "A" } }]]);
+  // Mientras la lectura estaba en camino entró Ana: ni base, ni «falló», ni sus pronósticos.
+  for (const change of [
+    (s) => { s.currentUser = { id: "ana" }; s.lgGen = 2; },
+    (s) => { s.currentUser = null; },
+    (s) => { s.SLUG = "otra"; },
+    (s) => { s.lgGen = 2; },
+  ]) {
+    for (const value of [{ r1: { m1: "SECRETO-DE-BETO" } }, null]) {
+      const t = make();
+      const p = run(t.scope)("beto");
+      change(t.scope);
+      t.release(value);
+      assert.deepEqual(await p, { ana: true }, "devuelve lo vigente sin tocarlo");
+      assert.deepEqual(t.calls, [], "no adopta ni marca como fallida una lectura ajena");
+    }
+  }
+});
+
+test("#49 · ponerse al día tras un cambio de torneo no toca la sesión de quien entró mientras tanto (revisión técnica de c430f08)", async () => {
+  const src = fn("async function adoptTournamentChange(prefetched)");
+  const make = ({ prefetched } = {}) => {
+    const log = [];
+    let releaseMeta, releasePicks;
+    const scope = {
+      currentUser: { id: "beto" }, SLUG: "q1", lgGen: 1, meta: { v: "viejo" }, myPicks: { beto: true },
+      allPicksCache: { x: 1 },
+      renderAdminRondas: { _editingId: "r1", _draft: { d: 1 }, _org: {}, _lgForm: {} },
+      renderAdminReglas: { _state: { borrador: true } },
+      window: { sessionStorage: { removeItem: () => log.push("answers") } },
+      console: { error: () => {} },
+      adminOrOwnerCred: () => ({}),
+      answerDraftKey: () => "k",
+      getMeta: () => new Promise((r) => { releaseMeta = r; }),
+      adoptFreshMeta: (m, f) => { log.push("meta"); m.v = f.v; },
+      clearAllRoundDrafts: () => log.push("drafts"),
+      lgResetSession: () => { log.push("reset"); scope.lgGen += 1; },
+      lgReadPicks: (pid) => { log.push("read:" + pid); return new Promise((r) => { releasePicks = r; }); },
+    };
+    const f = new Function("scope", `with(scope){ ${src}; return adoptTournamentChange; }`)(scope);
+    return { scope, log, run: () => f(prefetched), meta: (v) => releaseMeta(v), picks: (v) => releasePicks(v) };
+  };
+  const tick = () => new Promise((r) => setImmediate(r));
+  // Sin el arreglo, la versión vieja se queda esperando una lectura que aquí
+  // nunca llega: se espera un rato acotado y se revisa lo que hizo.
+  const settle = (p) => Promise.race([p, new Promise((r) => setTimeout(r, 50))]);
+  // Normal: todo se reinicia y lo releído se asigna.
+  const ok = make({ prefetched: { v: "nuevo" } });
+  const p0 = ok.run(); await tick(); ok.picks({ r9: { m1: "A" } });
+  assert.equal(await p0, true, "misma sesión: quien llama puede pintar y avisar");
+  assert.deepEqual(ok.log, ["meta", "drafts", "answers", "reset", "read:beto"]);
+  assert.deepEqual([ok.scope.myPicks, ok.scope.renderAdminReglas._state, ok.scope.allPicksCache, ok.scope.renderAdminRondas._draft], [{ r9: { m1: "A" } }, null, {}, null]);
+  // Entra Ana mientras se lee la meta: no se toca nada de su sesión.
+  const a = make();
+  const p1 = a.run(); await tick();
+  a.scope.currentUser = { id: "ana" }; a.scope.lgGen = 7;
+  const anaReglas = { borrador: "de Ana" }; a.scope.renderAdminReglas._state = anaReglas;
+  a.meta({ v: "nuevo" });
+  assert.equal(await settle(p1), false, "otra sesión: quien llama no pinta ni avisa");
+  assert.deepEqual(a.log, [], "ni meta, ni borradores, ni liguilla, ni relectura");
+  assert.equal(a.scope.renderAdminReglas._state, anaReglas);
+  // Entra Ana mientras se releen los pronósticos: lo que ella empezó después se queda.
+  const b = make({ prefetched: { v: "nuevo" } });
+  const p2 = b.run(); await tick();
+  b.scope.currentUser = { id: "ana" }; b.scope.lgGen += 1;
+  b.scope.myPicks = { ana: true }; b.scope.renderAdminReglas._state = anaReglas; b.scope.renderAdminRondas._draft = { de: "Ana" }; b.scope.allPicksCache = { ana: 1 };
+  b.picks({ r9: { m1: "SECRETO-DE-BETO" } });
+  assert.equal(await settle(p2), false);
+  assert.deepEqual([b.scope.myPicks, b.scope.renderAdminReglas._state, b.scope.renderAdminRondas._draft, b.scope.allPicksCache], [{ ana: true }, anaReglas, { de: "Ana" }, { ana: 1 }]);
+});
+
 test("AUD-01 · «Pronóstico guardado» sólo tras la respuesta del servidor; error y pendiente quedan escritos", () => {
   const save = fn("async function attemptSavePicks(statusEl, round, onSuccess, suppressLoadingAndSuccess, onManualRetry)");
   const okBranch = save.slice(save.indexOf("if(result.ok){"), save.indexOf('}else if(result.error === "round_locked"){'));
@@ -162,7 +254,7 @@ test("AUD-03 · el descuento de una jornada archivada no resta en el torneo nuev
 
 // ---------------------------------------------------------------- AUD-02 / AUD-05
 test("AUD-02 · el cierre arma la tabla sólo con la lectura completa; si falla, no pregunta ni cierra", () => {
-  const run = fn("async function runCloseTournament()");
+  const run = fn("async function runCloseTournament(kind)");
   assert.ok(!run.includes("ensureAllPicksLoaded"), "ya no usa la carga que convertía un error en «nadie pronosticó»");
   const snapAt = run.indexOf("const snap = await loadAdminSnapshot();");
   assert.ok(snapAt > 0);

@@ -858,7 +858,8 @@ test("CTA Plus · vive en la franja del plan Y en Ajustes (con y sin contraseña
   assert.ok(owner.includes('ROUTE === "quiniela" && SLUG && currentUser && currentUser.isAdmin ? settingsPlanCardHtml()'), "sólo para el Admin de una quiniela con plan");
   // Bloqueado y desbloqueado, más las dos variantes de onboarding B sin
   // contraseña (tarjeta del creador y aviso para un co-admin).
-  assert.equal((owner.match(/body\.innerHTML = planCard \+/g) || []).length, 4, "bloqueado, desbloqueado y las dos de onboarding B");
+  // #49 · opción B: en el bloqueado sin dueño verificado, el aviso va antes del plan.
+  assert.equal((owner.match(/body\.innerHTML = (?:\(unverifiedLocked \? `[\s\S]{0,600}?` : ``\) \+ )?planCard \+/g) || []).length, 4, "bloqueado, desbloqueado y las dos de onboarding B");
   assert.equal((owner.match(/renderSettingsPlan\(\);/g) || []).length, 3);
   const settings = stripComments(blockFrom(indexSrc, "async function renderSettingsPlan()"));
   assert.ok(settings.includes("currentUser && currentUser.isAdmin"));

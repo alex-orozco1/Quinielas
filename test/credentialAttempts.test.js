@@ -493,8 +493,10 @@ test("SERVER: an admin-role change the writer may not make refuses the whole wri
   const post = routeBody('app.post("/api/kv/:key"');
   const refuseAt = post.indexOf("if (metaMerge.adminRoleChangesRefused > 0) {");
   assert.ok(refuseAt !== -1);
-  const after = post.slice(refuseAt, refuseAt + 700);
+  const after = post.slice(refuseAt, refuseAt + 1000);
   assert.ok(after.includes('await client.query("ROLLBACK");') && after.includes('res.status(403).json({ error: "owner_password_required" })'));
+  // #49 · opción B: sin dueño verificado, el rechazo dice qué falta.
+  assert.ok(after.includes('res.status(403).json({ error: "owner_verification_required" })'));
   assert.ok(refuseAt < post.indexOf("putRow(info.metaKey"), "refused before anything is written");
 });
 
@@ -559,8 +561,9 @@ test("FRONTEND: every post-save refresh of meta goes through adoptFreshMeta", ()
 test("SERVER: an owner action refused while the admin password was throttled says 429, not 'wrong password'", () => {
   const post = routeBody('app.post("/api/kv/:key"');
   const at = post.indexOf("if (metaMerge.adminRoleChangesRefused > 0) {");
-  const block = post.slice(at, at + 600);
-  assert.ok(block.indexOf("if (sendIfCredentialThrottled(req, res)) return;") < block.indexOf('error: "owner_password_required"'));
+  const block = post.slice(at, at + 1000);
+  const throttled = block.indexOf("if (sendIfCredentialThrottled(req, res)) return;");
+  assert.ok(throttled !== -1 && throttled < block.indexOf('error: "owner_password_required"') && throttled < block.indexOf('error: "owner_verification_required"'));
 });
 
 
